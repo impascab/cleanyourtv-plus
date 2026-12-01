@@ -663,11 +663,13 @@ def colour_value(key, text):
     """
     value = text.strip()
     digits = value[1:] if value.startswith("#") else None
-    if key == "accent_color":
+    # focus_color is read by the same Festival.parseColor() (Config.java), and 0 there means the app's own colour.
+    if key in ("accent_color", "focus_color"):
         if digits is None or not re.fullmatch(r"[0-9A-Fa-f]{6}", digits):
-            sys.exit(f"accent_color takes {COLOUR_CELL}, so {text!r} is not one the launcher keeps: "
+            fallback = "the skin's own accent colour" if key == "accent_color" else "each app's own colour"
+            sys.exit(f"{key} takes {COLOUR_CELL}, so {text!r} is not one the launcher keeps: "
                      f"Festival.parseColor() reads six hex digits after the '#' and answers every other value "
-                     f"with the skin's own accent colour, so the theme would show no change. "
+                     f"with {fallback}, so the theme would show no change. "
                      f"Nothing was written or pushed.")
         return value
     # background_color, the other half of the cell: Config.color() and Color.parseColor().

@@ -19,6 +19,31 @@ public class DockDecoration extends RecyclerView.ItemDecoration {
     private final Paint band = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint edge = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF rect = new RectF();
+    /**
+     * frosted_dock: the blurred wallpaper drawn inside the band, as part of the band itself (no view of its own, so
+     * it costs nothing beyond the grid's own frames). The wallpaper view gives its zoom and pan; gridX/gridY is where
+     * the grid sits on it.
+     */
+    private android.graphics.Paint frost;
+    private int frostTint;
+    private View wallpaper;
+    private final android.graphics.Matrix frostMatrix = new android.graphics.Matrix();
+    float gridX, gridY;
+
+    void setFrost(android.graphics.Bitmap blur, View wallpaperView, int tintArgb) {
+        wallpaper = wallpaperView;
+        frostTint = tintArgb;
+        if (blur == null) {
+            frost = null;
+            return;
+        }
+        frost = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG | android.graphics.Paint.FILTER_BITMAP_FLAG);
+        frost.setShader(new android.graphics.BitmapShader(blur, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP));
+        frostW = blur.getWidth();
+        frostH = blur.getHeight();
+    }
+    private int frostW = 1, frostH = 1;
+    private final android.graphics.Paint tintPaint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
 
     /** Extra band below the tiles for their names (always_show_names), in px. */
     private final float namesRoom;
@@ -61,6 +86,27 @@ public class DockDecoration extends RecyclerView.ItemDecoration {
         edge.setColor(lightGlass ? 0x38FFFFFF : translucent ? 0x26FFFFFF : 0x1FFFFFFF);
     }
 
+    /** dock_style (DockStyle): STANDARD keeps the band above; the others draw their own dock with StyleArt. */
+    private int style = DockStyle.STANDARD;
+    private StyleArt art;
+    /** The hover platform's motion runs while this is on (Animations on, Reduced motion off). */
+    private boolean motion;
+    /** The dock row was on screen at the last draw: the hover platform's tick only redraws while it is. */
+    boolean dockOnScreen;
+    private final RectF styleRect = new RectF();
+    private float[] edges = new float[16];
+    private int edgeCount;
+    private CharSequence focusedName;
+    private float focusedX = Float.NaN;
+    private android.graphics.Typeface nameFace;
+
+    void setStyle(int style, StyleArt art, boolean motion, android.graphics.Typeface nameFace) {
+        this.style = style;
+        this.art = art;
+        this.motion = motion;
+        this.nameFace = nameFace;
+    }
+
     /** Concentric corners: the band's radius is the tiles' radius plus the band's padding around them. */
     static float radiusPx(float tileRadiusPx, float paddingPx) {
         return tileRadiusPx + paddingPx;
@@ -88,6 +134,10 @@ public class DockDecoration extends RecyclerView.ItemDecoration {
     @Override
     public void onDraw(@NonNull Canvas c, @NonNull RecyclerView parent, @NonNull RecyclerView.State state) {
         if (!bandVisible) return;
+        if (style != DockStyle.STANDARD && art != null) {
+            drawStyle(c, parent, false);
+            return;
+        }
         boolean any = false;
         int cardWidth = 0;
         for (int i = 0; i < parent.getChildCount(); i++) {
@@ -123,7 +173,10 @@ public class DockDecoration extends RecyclerView.ItemDecoration {
             // The same padding on all four sides, so the band's corners are concentric with the tiles' everywhere.
             int inner = parent.getWidth() - parent.getPaddingLeft() - parent.getPaddingRight();
             // A single row's tiles can run off the screen, so only its top limits the padding; its ends are clamped below.
-            float room = (singleRow ? rect.top : Math.min(rect.top, Math.min(rect.left, parent.getWidth() - rect.right))) - density;
+            // The room above is measured as if the grid were not scrolled: scrolling the dock row up shrank rect.top to 0
+            // and collapsed the padding, so the band hugged its tiles and they touched its bottom edge.
+            float top = rect.top + parent.computeVerticalScrollOffset();
+            float room = (singleRow ? top : Math.min(top, Math.min(rect.left, parent.getWidth() - rect.right))) - density;
             float even = evenPaddingPx(inner, dockSize, cardWidth, room);
             rect.inset(-even, -even);
             radius = radiusPx(radius, even);
@@ -146,7 +199,88 @@ public class DockDecoration extends RecyclerView.ItemDecoration {
             shaderTop = rect.top;
             shaderBottom = rect.bottom;
         }
+        if (frost != null && wallpaper != null && wallpaper.getWidth() > 0) {
+            float w = wallpaper.getWidth(), h = wallpaper.getHeight();
+            frostMatrix.setScale(w / frostW, h / frostH);
+            frostMatrix.postScale(wallpaper.getScaleX(), wallpaper.getScaleY(), w / 2f, h / 2f);
+            frostMatrix.postTranslate(wallpaper.getTranslationX() - gridX, wallpaper.getTranslationY() - gridY);
+            frost.getShader().setLocalMatrix(frostMatrix);
+            c.drawRoundRect(rect, radius, radius, frost);
+            tintPaint.setColor(frostTint);
+            c.drawRoundRect(rect, radius, radius, tintPaint);
+        }
         c.drawRoundRect(rect, radius, radius, band);
         c.drawRoundRect(rect, radius, radius, edge);
+    }
+
+    @Override
+    public void onDrawOver(@NonNull Canvas c, @NonNull RecyclerView parent, @NonNull RecyclerView.State state) {
+        if (!bandVisible || art == null || (style != DockStyle.PAPER && style != DockStyle.PILL)) return;
+        drawStyle(c, parent, true);
+    }
+
+    /**
+     * A dock style (DockStyle): finds the dock tiles as onDraw does (their layout rects, not their focus zoom), then
+     * lets StyleArt draw the shelf, platform, strip or bar behind them, or the paper's tape and clip and the pill
+     * bar's name capsule over them.
+     */
+    private void drawStyle(Canvas c, RecyclerView parent, boolean over) {
+        boolean any = false;
+        int cardWidth = 0;
+        edgeCount = 0;
+        focusedName = null;
+        for (int i = 0; i < parent.getChildCount(); i++) {
+            View child = parent.getChildAt(i);
+            int pos = parent.getChildAdapterPosition(child);
+            if (pos < 0 || (!bandAll && pos >= dockSize)) continue;
+            RecyclerView.ViewHolder vh = parent.getChildViewHolder(child);
+            View card = vh instanceof AppAdapter.Holder ? ((AppAdapter.Holder) vh).card : child.findViewById(R.id.card);
+            if (card == null) continue;
+            float l = child.getLeft() + card.getLeft();
+            float t = child.getTop() + card.getTop() + child.getTranslationY();
+            float r = l + card.getWidth();
+            float b = t + card.getHeight();
+            cardWidth = card.getWidth();
+            if (!any) {
+                styleRect.set(l, t, r, b);
+                any = true;
+            } else {
+                styleRect.union(l, t, r, b);
+            }
+            if (card.getVisibility() == View.VISIBLE) {
+                if (edges.length < (edgeCount + 1) * 2) edges = java.util.Arrays.copyOf(edges, edges.length * 2);
+                // children are not always in screen order: keep the edges sorted by their left
+                int k = edgeCount;
+                while (k > 0 && edges[(k - 1) * 2] > l) {
+                    edges[k * 2] = edges[(k - 1) * 2];
+                    edges[k * 2 + 1] = edges[(k - 1) * 2 + 1];
+                    k--;
+                }
+                edges[k * 2] = l;
+                edges[k * 2 + 1] = r;
+                edgeCount++;
+                if (card.isFocused() && vh instanceof AppAdapter.Holder) {
+                    focusedName = ((AppAdapter.Holder) vh).name.getText();
+                    focusedX = (l + r) / 2f;
+                }
+            }
+        }
+        if (!over) dockOnScreen = any && styleRect.bottom > 0 && styleRect.top < parent.getHeight();
+        if (!any) return;
+        float gridW = parent.getWidth();
+        float room = styleRect.top + parent.computeVerticalScrollOffset() - density;
+        if (singleRow) {
+            styleRect.left = Math.max(styleRect.left, 24 * density);
+            styleRect.right = Math.min(styleRect.right, gridW - 24 * density);
+        }
+        if (!over) {
+            long t = motion ? android.os.SystemClock.uptimeMillis() : 0;
+            art.dock(c, style, styleRect, gridW, AppAdapter.cornerRadius(cardWidth, density), room, t, edges, edgeCount);
+        } else if (style == DockStyle.PAPER) {
+            art.paperOver(c, styleRect, gridW);
+        } else if (focusedName != null) {
+            float pad = art.pillPad(styleRect, gridW, room);
+            art.nameCapsule(c, focusedName, focusedX, styleRect.bottom + pad + 25 * art.u, gridW, nameFace);
+        }
     }
 }

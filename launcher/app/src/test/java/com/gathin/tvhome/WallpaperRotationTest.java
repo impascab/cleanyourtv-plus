@@ -28,6 +28,14 @@ public class WallpaperRotationTest {
     }
 
     @Test
+    public void yourPicturesChoiceIsNeverTakenForAThemeFile() {
+        // "mine" is handled by Config (the launcher's own my_wallpapers folder); the theme lookup must not claim it.
+        List<File> collection = Arrays.asList(new File("a.jpg"), new File("b.jpg"));
+        assertNull(WallpaperRotation.chosen(collection, null, WallpaperRotation.CHOICE_MINE));
+        assertNotEquals(WallpaperRotation.CHOICE_NONE, WallpaperRotation.CHOICE_MINE);
+    }
+
+    @Test
     public void imagesKeepsPicturesOnlySortedByName() throws IOException {
         File dir = Files.createTempDirectory("walls").toFile();
         touch(dir, "b.JPG", 10);

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Launcher settings text, Google TV style: dark on the white focused pill, light blue for the current choice. -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_focused="true" android:color="#FF202124" />
+    <item android:state_selected="true" android:color="#FFD2E3FC" />
+    <item android:color="#FFE8EAED" />
+</selector>

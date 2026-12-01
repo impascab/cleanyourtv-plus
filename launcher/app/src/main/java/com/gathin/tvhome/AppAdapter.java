@@ -174,6 +174,7 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
     private final Context ctx;
     private final int rowsBelowDock;
     private final boolean dockTitle;
+    private final int nameSize;
     /** The owner's saved order (reorder button, Order): key -> rank. Empty when there is none or it no longer applies. */
     private Map<String, Integer> savedRanks = Collections.emptyMap();
     /** Dock size recorded with the saved order (Order.docked), or -1: then dock_apps says which tiles are docked. */
@@ -208,6 +209,11 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
     private final boolean showHomeSettings;
     /** Calmer motion for weak GPUs (config.xml, reduced_motion): no overshoot, shorter fades. */
     private final boolean reducedMotion;
+    /** Optional motion effects, already off when animations are off or motion is reduced. */
+    private final Effects fx;
+    /** The last arrow key a tile saw and when (event time), so the next tile to take focus knows where it came from. */
+    static int lastArrow;
+    static long lastArrowAt;
     /** The focus zoom may overshoot (config.xml, focus_overshoot). */
     private final boolean focusOvershoot;
     /** Package to the action its tile sends instead of the start screen (config.xml, launch_actions). */
@@ -221,6 +227,8 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
     /** Packages drawn from their icon and name even when they have a banner (config.xml icon_tiles). */
     private final Set<String> iconTiles;
     private final List<Entry> items = new ArrayList<>();
+    /** tile_style (DockStyle.tiles()): the dock tiles' look, or every tile's when there is no dock row. */
+    private final int tileLook;
 
     AppAdapter(Context ctx, TileListener listener, int dockSize, Config cfg) {
         this.ctx = ctx;
@@ -235,9 +243,12 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         this.showHomeSettings = cfg.showHomeSettingsShortcut;
         this.showLibrary = LibraryApps.showPill(cfg.appLibrary, cfg.libraryButton, cfg.showLibraryPill);
         this.reducedMotion = cfg.reducedMotion;
+        this.fx = cfg.effects.gated(cfg.animations, cfg.reducedMotion);
+        cardRadiusShare = fx.card() ? Effects.CARD_RADIUS_SHARE : 0f;
         this.focusOvershoot = cfg.focusOvershoot;
         this.rowsBelowDock = cfg.rowsBelowDock;
         this.dockTitle = cfg.dockTitle;
+        this.nameSize = cfg.header.nameSize;
         this.dockRow = cfg.dockRow;
         this.singleRow = cfg.singleRow;
         this.restNameAlpha = cfg.alwaysShowNames ? 0.75f : 0f;
@@ -247,10 +258,18 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         this.tileMenu = cfg.tileMenu;
         this.appLabels = cfg.appLabels;
         this.appBanners = cfg.appBanners;
-        this.uniformTiles = cfg.uniformTiles;
+        // frosted_tiles: every app as its icon on a frosted card, so the icon look is on whatever uniform_tiles says.
+        this.uniformTiles = cfg.uniformTiles || cfg.effects.has(Effects.I_FROST_TILES);
         // Tiles keep their identity across reload(), so a focused tile stays on its app instead of
         // its view being rebound to whatever app now sits in that slot.
         setHasStableIds(true);
+        this.tileLook = cfg.look.tiles();
+    }
+
+    /** The look the tile at this position takes: tile_style for the dock row (every tile without one), else none. */
+    int lookAt(int position) {
+        if (tileLook == DockStyle.STANDARD || position < 0) return DockStyle.STANDARD;
+        return !dockRow || DockSlots.inDockRow(dockRow, singleRow, position, dockSize) ? tileLook : DockStyle.STANDARD;
     }
 
     /**
@@ -422,6 +441,11 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         cardLp.height = h;
         card.setLayoutParams(cardLp);
         View name = v.findViewById(R.id.name);
+        // name_size: a preset on the names' own size.
+        float nameScale = HeaderStyle.scale(nameSize);
+        if (nameScale != 1f && name instanceof TextView) {
+            ((TextView) name).setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, ((TextView) name).getTextSize() * nameScale);
+        }
         ViewGroup.MarginLayoutParams nameLp = (ViewGroup.MarginLayoutParams) name.getLayoutParams();
         nameLp.width = w;
         nameLp.topMargin = h + Math.round((dockRow ? 7 : 4) * density);
@@ -452,7 +476,7 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
             View label = v.findViewById(R.id.label);
             label.setPadding(label.getPaddingLeft(), label.getPaddingTop(), label.getPaddingRight(), Math.round(4f * density));
         }
-        return new Holder(v, listener, animations, advancedEffects, reducedMotion, restNameAlpha, focusOvershoot);
+        return new Holder(v, listener, animations, advancedEffects, reducedMotion, restNameAlpha, focusOvershoot, fx);
     }
 
     @Override
@@ -484,16 +508,26 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         h.name.setAlpha(focused ? 1f : restNameAlpha);
         h.card.setScaleX(focused && animations ? focusScale() : 1f);
         h.card.setScaleY(focused && animations ? focusScale() : 1f);
-        h.card.setTranslationY(focused && advancedEffects && !dockKind ? -4f * ctx.getResources().getDisplayMetrics().density : 0f);
-        h.card.setTranslationZ(focused && advancedEffects ? 8f * ctx.getResources().getDisplayMetrics().density : 0f);
+        h.card.setTranslationY(focused && advancedEffects && !dockKind ? h.liftY() : 0f);
+        h.card.setTranslationZ(focused && advancedEffects ? h.liftZ() : 0f);
+        if (!focused) h.flatten();
         h.banner.setScaleX(focused && advancedEffects ? 1.035f : 1f);
         h.banner.setScaleY(focused && advancedEffects ? 1.035f : 1f);
+        h.setLook(lookAt(position), singleRow ? position : position % Math.max(1, dockSize));
         // A fully opaque banner covers the whole card (centerCrop), so the card's own fill under it is drawn for
         // nothing on every frame; keep it under banners with transparent parts and under icon tiles.
         h.card.setBackground(e.banner != null && e.banner.getOpacity() == PixelFormat.OPAQUE ? null : h.cardBackground);
         if (uniformTiles && e.banner == null) {
-            if (e.backdrop == null) e.backdrop = backdrop(e.icon, ambientColorAt(position));
-            h.card.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, e.backdrop));
+            if (fx.has(Effects.I_FROST_TILES)) {
+                // Frosted glass: a light translucent card with a hairline edge, the wallpaper showing through.
+                GradientDrawable frost = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                        new int[]{0x38FFFFFF, 0x1AFFFFFF});
+                frost.setStroke(Math.max(1, Math.round(ctx.getResources().getDisplayMetrics().density)), 0x40FFFFFF);
+                h.card.setBackground(frost);
+            } else {
+                if (e.backdrop == null) e.backdrop = backdrop(e.icon, ambientColorAt(position));
+                h.card.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, e.backdrop));
+            }
         }
         if (e.banner != null) {
             h.icon.setImageDrawable(null);
@@ -677,7 +711,7 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
     }
 
     float focusScale() {
-        return !animations ? 1f : advancedEffects ? 1.12f : 1.10f;
+        return !animations ? 1f : fx.focusScale(advancedEffects ? 1.12f : 1.10f);
     }
 
     /** A vivid colour sampled from the app's banner (or icon), cached per entry; a card's accent when it set one. */
@@ -896,7 +930,17 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
     }
 
     /** Corner radius for a tile of this width: 16dp at the design width, proportionally less when smaller. */
+    /** focus_style's card styles: tile corners as this share of the width (squircle); 0 for the classic 16dp. */
+    static float cardRadiusShare;
+    /**
+     * A true squircle outline on the focused card. Off: on a Mali-G52 (TCL 65M8L Pro) the elevation shadow of a path
+     * outline showed as a bright bar under the tile for a frame after each move; a round rect of the same radius
+     * looks the same at tile size and shadows cleanly.
+     */
+    static final boolean SQUIRCLE_OUTLINE = false;
+
     static float cornerRadius(int tileWidthPx, float density) {
+        if (cardRadiusShare > 0f) return tileWidthPx * cardRadiusShare;
         return 16f * density * Math.min(1f, tileWidthPx / (DESIGN_W_DP * density));
     }
 
@@ -914,11 +958,18 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         /** Alpha of the name while the tile is not focused (always_show_names). */
         final float restNameAlpha;
         final boolean overshoot;
+        final Effects fx;
+        private final float density;
+        private androidx.dynamicanimation.animation.SpringAnimation tiltX, tiltY;
+        private android.animation.ValueAnimator sweep;
+        private Sheen sheen;
+        /** The card focus styles' light (and rim), sliding against the tilt. */
+        private Gloss gloss;
         /** A dock tile: it grows in place without advanced_effects' lift, which reads as off-centre in the band (#2135). */
         boolean inDock;
 
         Holder(View v, TileListener listener, boolean animations, boolean advancedEffects,
-               boolean reducedMotion, float restNameAlpha, boolean overshoot) {
+               boolean reducedMotion, float restNameAlpha, boolean overshoot, Effects fx) {
             super(v);
             card = v.findViewById(R.id.card);
             cardBackground = card.getBackground();
@@ -926,18 +977,34 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
             icon = v.findViewById(R.id.icon);
             label = v.findViewById(R.id.label);
             name = v.findViewById(R.id.name);
+            if (fx.inter) {
+                Fonts.apply(name);
+                Fonts.apply(label);
+            }
             this.animations = animations;
             this.advancedEffects = advancedEffects;
             this.reducedMotion = reducedMotion;
             this.restNameAlpha = restNameAlpha;
             this.overshoot = overshoot;
+            this.fx = fx;
 
             final float density = v.getResources().getDisplayMetrics().density;
+            this.density = density;
             card.setOutlineProvider(new ViewOutlineProvider() {
+                private final android.graphics.Path squircle = new android.graphics.Path();
                 @Override
                 public void getOutline(View view, Outline outline) {
-                    // 16dp at the design width, scaled down with the tile so small tiles keep the same shape.
-                    outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), cornerRadius(view.getWidth(), density));
+                    // 16dp at the design width, scaled down with the tile so small tiles keep the same shape. The card
+                    // focus styles use tvOS's continuous corners where the outline can clip to a path (Android 13+).
+                    float radius = cornerRadius(view.getWidth(), density);
+                    // Only the focused tile gets the path: clipping every tile to a path on each frame cost
+                    // about 1% jank and 3 CPU points on a Mali-G52; the others keep a round rect of the same radius.
+                    if (SQUIRCLE_OUTLINE && cardRadiusShare > 0f && android.os.Build.VERSION.SDK_INT >= 33 && view.isFocused()) {
+                        Squircle.build(squircle, view.getWidth(), view.getHeight(), radius);
+                        outline.setPath(squircle);
+                    } else {
+                        outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), radius);
+                    }
                 }
             });
             card.setClipToOutline(true);
@@ -946,6 +1013,8 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
                 if (event.getAction() != KeyEvent.ACTION_DOWN) return false;
                 if (keyCode != KeyEvent.KEYCODE_DPAD_UP && keyCode != KeyEvent.KEYCODE_DPAD_DOWN
                         && keyCode != KeyEvent.KEYCODE_DPAD_LEFT && keyCode != KeyEvent.KEYCODE_DPAD_RIGHT) return false;
+                lastArrow = keyCode;
+                lastArrowAt = event.getEventTime();
                 int pos = getBindingAdapterPosition();
                 return listener != null && pos != RecyclerView.NO_POSITION && listener.onTileVerticalKey(pos, keyCode);
             });
@@ -954,7 +1023,16 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
                 view.animate().cancel();
                 banner.animate().cancel();
                 name.animate().cancel();
-                float scale = !animations ? 1f : advancedEffects ? 1.12f : 1.10f;
+                if (look != DockStyle.STANDARD) {
+                    // tile_style: the look's own pose (lean, turn, lift, zoom) instead of the standard zoom and tilt
+                    lookPose(focused, animations && !reducedMotion);
+                    name.setAlpha(focused ? 1f : restNameAlpha);
+                    if (focused && fx.sweep && animations) sweep();
+                    int pos = getBindingAdapterPosition();
+                    if (focused && listener != null && pos != RecyclerView.NO_POSITION) listener.onTileFocused(pos, view);
+                    return;
+                }
+                float scale = !animations ? 1f : fx.focusScale(advancedEffects ? 1.12f : 1.10f);
                 float s = focused ? scale : 1f;
                 if (!animations) {
                     view.setScaleX(1f);
@@ -981,8 +1059,8 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
                     if (focused) name.setTranslationY(density * 4f);
                 } else {
                     view.animate().scaleX(s).scaleY(s)
-                            .translationY(focused && advancedEffects && !inDock ? -4f * density : 0f)
-                            .translationZ(focused && advancedEffects ? 8f * density : 0f)
+                            .translationY(focused && advancedEffects && !inDock ? liftY() : 0f)
+                            .translationZ(focused && advancedEffects ? liftZ() : 0f)
                             .setDuration(advancedEffects ? (focused ? 220 : 170) : (focused ? 260 : 180))
                             .setInterpolator(focused && !overshoot ? new DecelerateInterpolator(1.5f)
                                     : new OvershootInterpolator(focused ? (advancedEffects ? 0.7f : 1.6f) : 0f))
@@ -994,12 +1072,204 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
                     name.animate().alpha(focused ? 1f : restNameAlpha)
                             .translationY(focused ? density * 4f : -density * 6f)
                             .setDuration(220).start();
+                    if (focused) {
+                        if (fx.tilt) tilt();
+                        if (fx.sweep) sweep();
+                    } else {
+                        flatten();
+                    }
+                }
+                // The card styles' light shows whatever the motion settings: it is a look, not a motion.
+                if (fx.tvos) {
+                    gloss(focused);
+                    view.invalidateOutline();   // squircle while focused, round rect otherwise
                 }
                 int pos = getBindingAdapterPosition();
                 if (focused && listener != null && pos != RecyclerView.NO_POSITION) {
                     listener.onTileFocused(pos, view);
                 }
             });
+        }
+
+        /** tile_style for this tile (DockStyle.STANDARD for the usual look), its column, and its overlay. */
+        int look = DockStyle.STANDARD;
+        int lookColumn;
+        private TileLook.Overlay lookOverlay;
+        private float lookU;
+
+        /** Sets the tile's look (on bind): its overlay inside the card and its resting or focused pose, at once. */
+        void setLook(int newLook, int column) {
+            lookColumn = column;
+            if (newLook != look) {
+                if (lookOverlay != null) card.getOverlay().remove(lookOverlay);
+                lookOverlay = null;
+                look = newLook;
+                if (look == DockStyle.STANDARD) {
+                    card.setRotation(0f);
+                    card.setRotationX(0f);
+                    return;
+                }
+                lookU = density / 2f;
+                lookOverlay = new TileLook.Overlay(look, lookU);
+                card.getOverlay().add(lookOverlay);
+                card.setCameraDistance(TileLook.cameraDistance(lookU, card.getResources().getDisplayMetrics().densityDpi));
+            }
+            if (look == DockStyle.STANDARD) return;
+            banner.setScaleX(1f);
+            banner.setScaleY(1f);
+            lookPose(card.isFocused(), false);
+        }
+
+        /** The look's pose: the resting lean and turn, or the focused one straightened, lifted and zoomed. */
+        void lookPose(boolean focused, boolean animate) {
+            ViewGroup.LayoutParams lp = card.getLayoutParams();
+            int w = card.getWidth() > 0 ? card.getWidth() : lp.width, h = card.getHeight() > 0 ? card.getHeight() : lp.height;
+            card.setPivotX(w / 2f);
+            card.setPivotY(h);
+            if (lookOverlay != null) {
+                lookOverlay.setBounds(0, 0, Math.max(0, w), Math.max(0, h));
+                lookOverlay.set(focused, cornerRadius(w, density));
+            }
+            float s = focused ? TileLook.focusScale(look) : 1f;
+            float ty = focused ? -TileLook.liftPx(look) * lookU : 0f;
+            float rx = focused ? TileLook.focusTiltX(look) : TileLook.restTiltX(look);
+            float rz = focused ? 0f : TileLook.restTurn(look, lookColumn);
+            View grid = (View) itemView.getParent();
+            if (!animate) {
+                card.setScaleX(s);
+                card.setScaleY(s);
+                card.setTranslationY(ty);
+                card.setRotationX(rx);
+                card.setRotation(rz);
+                card.setTranslationZ(0f);
+                if (grid != null) grid.invalidate();
+                return;
+            }
+            card.animate().scaleX(s).scaleY(s).translationY(ty).rotationX(rx).rotation(rz).translationZ(0f)
+                    .setDuration(focused ? 240 : 180)
+                    .setInterpolator(new DecelerateInterpolator(1.5f))
+                    .setUpdateListener(a -> {
+                        // the decorations round the tile (thickness, outline, beam) follow its pose
+                        View g = (View) itemView.getParent();
+                        if (g != null) g.invalidate();
+                    })
+                    .start();
+        }
+
+        /** How far a focused grid tile rises (Effects.tileLiftDp: 4dp, more with depth or tvOS focus). */
+        float liftY() { return -fx.tileLiftDp() * density; }
+
+        /** The focused tile's elevation, which sets the size of its shadow. */
+        float liftZ() { return fx.tileElevationDp() * density; }
+
+        /** focus_tilt: lean the way focus travelled, then spring flat with one soft wobble. */
+        private void tilt() {
+            long since = android.os.SystemClock.uptimeMillis() - lastArrowAt;
+            if (since > 300) return;   // focus that did not come from an arrow (Home, a rebuild) stays flat
+            float[] t = Effects.tiltFor(lastArrow, card.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL,
+                    fx.tiltSide(), fx.tiltVertical());
+            if (t[0] == 0f && t[1] == 0f) return;
+            card.setCameraDistance(8000f * density);
+            card.setRotationX(t[0]);
+            card.setRotationY(t[1]);
+            if (fx.has(Effects.I_PARALLAX)) {
+                // A little extra zoom on the art so its edges never show while it slides.
+                View art = banner.getVisibility() == View.VISIBLE ? banner : icon;
+                art.animate().cancel();
+                art.setScaleX(1.09f);
+                art.setScaleY(1.09f);
+                parallax();
+            }
+            tiltX = spring(tiltX, androidx.dynamicanimation.animation.DynamicAnimation.ROTATION_X);
+            tiltY = spring(tiltY, androidx.dynamicanimation.animation.DynamicAnimation.ROTATION_Y);
+        }
+
+        private androidx.dynamicanimation.animation.SpringAnimation spring(
+                androidx.dynamicanimation.animation.SpringAnimation a,
+                androidx.dynamicanimation.animation.DynamicAnimation.ViewProperty property) {
+            if (a == null) {
+                a = new androidx.dynamicanimation.animation.SpringAnimation(card, property, 0f);
+                a.getSpring().setStiffness(260f).setDampingRatio(0.5f);
+                // The card styles' light slides against the lean as the tile springs back.
+                a.addUpdateListener((anim, value, velocity) -> {
+                    if (gloss != null) gloss.lean(card.getRotationX(), card.getRotationY());
+                    if (fx.has(Effects.I_PARALLAX)) parallax();
+                });
+            }
+            a.start();
+            return a;
+        }
+
+        /** focus_sweep: one soft band of light crosses the tile, clipped to its rounded outline. */
+        private void sweep() {
+            int w = card.getWidth(), h = card.getHeight();
+            if (w == 0 || h == 0) return;
+            // A bright band with a faint second one trailing it: a glossy streak rather than a flat wash.
+            if (sheen == null) sheen = new Sheen(fx.sweepAlpha());
+            sheen.card(w, h, cornerRadius(w, density));
+            if (sweep != null) sweep.cancel();
+            card.getOverlay().remove(sheen);
+            card.getOverlay().add(sheen);
+            final int band = (int) (w * fx.sweepBand());
+            sweep = android.animation.ValueAnimator.ofInt(-band, w);
+            sweep.setDuration(fx.sweepMs());
+            sweep.setStartDelay(60);
+            sweep.setInterpolator(new android.view.animation.PathInterpolator(0.4f, 0f, 0.2f, 1f));
+            sweep.addUpdateListener(a -> {
+                sheen.at((int) a.getAnimatedValue(), band);
+                card.invalidate();
+            });
+            sweep.addListener(new android.animation.AnimatorListenerAdapter() {
+                @Override public void onAnimationEnd(android.animation.Animator a) { card.getOverlay().remove(sheen); }
+            });
+            sweep.start();
+        }
+
+        /** tvos_focus: a soft white highlight over the top half of the focused tile, as on Apple TV's posters. */
+        private void gloss(boolean on) {
+            if (!on) {
+                if (gloss != null) card.getOverlay().remove(gloss);
+                return;
+            }
+            int w = card.getWidth(), h = card.getHeight();
+            if (w == 0 || h == 0) return;
+            if (gloss == null) gloss = new Gloss(fx.focusStyle == Effects.TVOS_RIM, density);
+            gloss.setRadius(cornerRadius(w, density));
+            gloss.lean(card.getRotationX(), card.getRotationY());
+            gloss.setBounds(0, 0, w, h);
+            card.getOverlay().remove(gloss);
+            card.getOverlay().add(gloss);
+            if (android.os.Build.VERSION.SDK_INT >= 28) {
+                card.setOutlineSpotShadowColor(0xFF000000);
+                card.setOutlineAmbientShadowColor(0xFF000000);
+            }
+        }
+
+        /** Undo tilt, sweep and gloss at once: on focus loss and when the view is rebound. */
+        /** layered_parallax: the tile's art moves against its tilt, so the tile looks built from layers. */
+        private void parallax() {
+            float k = fx.level(Effects.I_PARALLAX, 0.5f, 0.8f, 1.1f) * density;
+            View art = banner.getVisibility() == View.VISIBLE ? banner : icon;
+            art.setTranslationX(-card.getRotationY() * k);
+            art.setTranslationY(card.getRotationX() * k);
+        }
+
+        void flatten() {
+            if (fx.has(Effects.I_PARALLAX)) {
+                for (View art : new View[]{banner, icon}) {
+                    art.setTranslationX(0f);
+                    art.setTranslationY(0f);
+                }
+                icon.setScaleX(1f);
+                icon.setScaleY(1f);
+            }
+            gloss(false);
+            if (tiltX != null) tiltX.cancel();
+            if (tiltY != null) tiltY.cancel();
+            card.setRotationX(look != DockStyle.STANDARD ? TileLook.restTiltX(look) : 0f);
+            card.setRotationY(0f);
+            if (sweep != null) sweep.cancel();
+            if (sheen != null) card.getOverlay().remove(sheen);
         }
     }
 }

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Glass dial: frosted disc with a light rim and a top sheen. Drawn for CleanYourTV, CC0. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="160dp" android:height="160dp" android:viewportWidth="100" android:viewportHeight="100">
+    <path android:fillColor="#26FFFFFF" android:pathData="M2,50a48,48 0 1,0 96,0a48,48 0 1,0 -96,0z" />
+    <path android:fillColor="#8CFFFFFF" android:pathData="M2,50a48,48 0 1,0 96,0a48,48 0 1,0 -96,0zM2.8999999999999986,50a47.1,47.1 0 1,1 94.2,0a47.1,47.1 0 1,1 -94.2,0z" />
+    <path android:fillColor="#1FFFFFFF" android:pathData="M12,36Q50,4 88,36Q50,20 12,36z" />
+</vector>

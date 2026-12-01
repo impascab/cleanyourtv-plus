@@ -173,7 +173,7 @@
             android:clipChildren="false"
             android:clipToPadding="false">
 
-            <LinearLayout
+            <com.gathin.tvhome.NoLayerLinearLayout
                 android:id="@+id/leftBlock"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -301,7 +301,7 @@
                     </LinearLayout>
                 </LinearLayout>
 
-            </LinearLayout>
+            </com.gathin.tvhome.NoLayerLinearLayout>
 
             <!-- Shown only when show_stats is on. Outside leftBlock, so the top buttons stay level with the clock
                  row; gone, it takes no space. -->
@@ -322,7 +322,7 @@
                 android:focusable="false"
                 android:visibility="gone" />
 
-            <LinearLayout
+            <com.gathin.tvhome.NoLayerLinearLayout
                 android:id="@+id/topButtons"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
@@ -379,7 +379,7 @@
                     android:text="@string/settings"
                     android:drawableStart="@drawable/ic_settings"
                     android:nextFocusDown="@+id/grid" />
-            </LinearLayout>
+            </com.gathin.tvhome.NoLayerLinearLayout>
         </RelativeLayout>
 
         <!-- The wrapper clips at the grid's edge; the grid itself must not clip so scaled tiles can overflow their cells. -->

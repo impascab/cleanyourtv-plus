@@ -52,6 +52,7 @@ import android.text.Spanned;
 import android.text.TextPaint;
 import android.text.TextUtils;
 import android.text.style.ForegroundColorSpan;
+import android.graphics.Typeface;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
@@ -65,6 +66,7 @@ import android.view.animation.LayoutAnimationController;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.TextClock;
 import android.widget.RelativeLayout;
 import android.widget.PopupWindow;
 import android.widget.TextView;
@@ -166,6 +168,20 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     private ImageView heroArt;
     /** config.xml cinematic_dots: false leaves the dock position dots out of the cinematic shelf. */
     private boolean heroDotsShown = true;
+    /** dock_style, top_bar_style, tile_style (DockStyle) and their shared painting; null art while all are standard. */
+    private DockStyle look = DockStyle.DEFAULT;
+    private StyleArt styleArt;
+    private DockDecoration dockDecoration;
+    /** The hover platform's motion: redraws the dock 20 times a second while Home is resumed and the dock shows. */
+    private final Runnable styleTick = new Runnable() {
+        @Override
+        public void run() {
+            long ms = look.tickMs(dockDecoration != null, animations && !reducedMotion);
+            if (ms <= 0 || !resumed) return;
+            if (dockDecoration.dockOnScreen) grid.invalidate();
+            handler.postDelayed(this, ms);
+        }
+    };
     /** The artwork's opacity behind the cinematic shelf (config.xml cinematic_art); 0 leaves it out. */
     private float heroArtAlpha = 0.5f;
     /** Softened artwork per app (HeroArt, about 5 KB each), made the first time its dock tile is focused. */
@@ -268,6 +284,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     /** Festive skin from the theme (see Festival); applied while it is active today. */
     private Festival festival = Festival.NONE;
     private boolean festive;
+    private int fixedAccent;
     /** The network pill's festive light: the diya, or the jack-o'-lantern for Halloween. */
     private FestiveLamp lamp;
     private BellDrawable bell;
@@ -326,6 +343,20 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
      * reach Home after onPause, when that key opened another app, and must not start the clock over the app.
      */
     private boolean resumed;
+    /** A theme without a screenshot gets its Launcher settings preview from Home, a few seconds after it shows. */
+    private final Runnable themePreview = () -> {
+        if (resumed) ThemePreview.captureIfNeeded(this);
+    };
+    /**
+     * A Launcher settings change saved while Home is already on screen (the "Your pictures" copy finishing after
+     * the settings were left): rebuild then, instead of at the next resume.
+     */
+    private final android.content.SharedPreferences.OnSharedPreferenceChangeListener lateSettings = (prefs, key) -> {
+        if (resumed && Config.SETTINGS_REVISION_KEY.equals(key)
+                && Config.settingsChanged(settingsRevision, settingsRevision())) {
+            recreate();
+        }
+    };
     /** Rebuild the tiles on the way back to Home only when apps changed meanwhile (TileRefresh). */
     private final TileRefresh tileRefresh = new TileRefresh();
     /** PackageManager's change counter at the last rebuild, to catch a package broadcast that never arrived. */
@@ -334,6 +365,41 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     private PopupWindow openPopup;
     /** Reorder mode is on (top-bar button). */
     private boolean reordering;
+    /** Optional motion effects (Effects.java), off when animations are off or motion is reduced. */
+    private Effects fx = Effects.NONE;
+    /** depth_focus: the tile the others recede from, or -1 while nothing is focused. */
+    private int depthFocus = -1;
+    /** The focus glow (Effects: focus_breathe on, glow_shape, glow_anim, glow_color); null when the glow is off. */
+    private GlowView breathe;
+    /** glow_anim ripple: a second rim that grows and fades; shimmer: a spark that travels round the edge. */
+    private GlowView ripple;
+    private View spark;
+    private Runnable breathing;
+    private boolean breathingOn;
+    /** Header and top shelf options (clock and date fonts, greetings, auto-hide, shelf style, recents, slideshow). */
+    private HeaderStyle hs = HeaderStyle.DEFAULT;
+    private LinearLayout recentsRow;
+    private final java.util.Map<String, Drawable> recentIcons = new java.util.HashMap<>();
+    private Runnable shelfShow;
+    private long lastKeyAt;
+    private int shelfShowIndex = -1;
+    private boolean headerHidden;
+    private long glowStep;
+    /** glow_shape spill: the neighbour cards lit on their facing edge, and the drawable lighting each. */
+    private final java.util.List<View> spillCards = new java.util.ArrayList<>();
+    private final java.util.List<android.graphics.drawable.Drawable> spillLights = new java.util.ArrayList<>();
+    /** hero_parallax: the top shelf's art pans with the focused dock column. */
+    private android.animation.ObjectAnimator heroPan;
+    /** edit_jiggle: tiles wiggle while reordering. */
+    private Runnable jiggle;
+    /** focus_anchor: where the first grid row sits with the grid unscrolled; -1 until seen. */
+    private int anchorTop = -1;
+    /** click_sound: a soft tick on each move. */
+    private android.media.SoundPool clicks;
+    private int tickId;
+    /** The arrow press the last tick was for (ClickTick). */
+    private long tickedArrowAt = -1;
+    private static final long BREATHE_STEP_MS = 66;
     /** Key of the tile being carried in reorder mode, or null. */
     private String movingKey;
     /** Tile order when reorder mode started, to save only when something moved. */
@@ -480,11 +546,14 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         animations = cfg.animations;
         advancedEffects = cfg.animations && cfg.advancedEffects;
         reducedMotion = cfg.reducedMotion;
+        fx = cfg.effects.gated(cfg.animations, cfg.reducedMotion);
+        hs = cfg.header;
         dockRow = cfg.dockRow;
         singleRow = cfg.singleRow;
         focusOvershoot = cfg.focusOvershoot;
         festival = cfg.festival;
         festive = festival.active(LocalDate.now());
+        fixedAccent = festive ? festival.accentColor() : cfg.focusColor;
         liveTvPkg = cfg.liveTvPackage;
         homeIgnoreChannelKeys = cfg.homeIgnoreChannelKeys;
         idleClockMs = cfg.homeIdleClockMinutes * MINUTE_MS;
@@ -517,8 +586,24 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         sky.setIntensity(cfg.skyIntensity);
         glass = findViewById(R.id.glass);
         glass.setStyle(cfg.glassStyle);
-        if (festive) glass.setAccent(festival.accentColor());
+        if (fixedAccent != 0) glass.setAccent(fixedAccent);
+        if (fx.breathe) setUpBreathing();
+        if (fx.inter) {
+            Fonts.load(this);
+            Fonts.applyTree(root);
+        }
+        if (fx.has(Effects.I_CLICK)) {
+            clicks = new android.media.SoundPool.Builder().setMaxStreams(2).setAudioAttributes(
+                    new android.media.AudioAttributes.Builder()
+                            .setUsage(android.media.AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+                            .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION).build()).build();
+            tickId = clicks.load(this, R.raw.focus_tick, 1);
+        }
+        // tvos_focus: the tile itself carries the focus (lift, shadow, highlight); the glass keeps moving and
+        // fading as usual, unseen, so everything that follows it (the breathing halo) still has a place to be.
+        if (fx.tvos) glass.setVisibility(View.INVISIBLE);
         ambient = findViewById(R.id.ambient);
+        addVignette(cfg.wallpaperVignette);
         // The glow is one bitmap, so its alpha can be applied while drawing it. Otherwise every frame of
         // a fade renders it into a full-screen offscreen buffer first.
         ambient.forceHasOverlappingRendering(false);
@@ -608,6 +693,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             lunarDate.setTextSize(11f);
             date.setPadding(0, (int) (4 * density), 0, 0);
         }
+        applyHeaderStyle();
         vpnApp = cfg.vpnApp;
         vpnPill = cfg.vpnPill && !cfg.topMenu;
         btnVpn = findViewById(R.id.btnVpn);
@@ -681,15 +767,33 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         grid.addOnChildAttachStateChangeListener(new RecyclerView.OnChildAttachStateChangeListener() {
             @Override
             public void onChildViewAttachedToWindow(@NonNull View v) {
-                v.setAlpha(tileAlpha(grid.getChildAdapterPosition(v)));
+                int pos = grid.getChildAdapterPosition(v);
+                v.setAlpha(itemAlpha(pos));
+                v.setScaleX(depthScale(pos));
+                v.setScaleY(depthScale(pos));
             }
 
             @Override
             public void onChildViewDetachedFromWindow(@NonNull View v) {
             }
         });
-        if (dockRow) grid.addItemDecoration(new DockDecoration(COLUMNS, density, cinematic, cfg.alwaysShowNames, cfg.dockOpacity, cfg.dockGlass, cfg.dockEvenPadding, cfg.dockBand,
-                singleRow, cfg.dockBandAll));
+        DockDecoration dockDeco = dockRow ? new DockDecoration(COLUMNS, density, cinematic, cfg.alwaysShowNames, cfg.dockOpacity, cfg.dockGlass, cfg.dockEvenPadding, cfg.dockBand,
+                singleRow, cfg.dockBandAll) : null;
+        look = cfg.look;
+        if (look.any()) styleArt = new StyleArt(this);
+        if (dockDeco != null && look.dock != DockStyle.STANDARD) {
+            dockDeco.setStyle(look.dock, styleArt, animations && !reducedMotion,
+                    Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            // the pill bar shows the focused app's name itself: no position dots
+            if (look.dock == DockStyle.PILL) heroDotsShown = false;
+        }
+        dockDecoration = dockDeco;
+        if (dockDeco != null) {
+            grid.addItemDecoration(dockDeco);
+            if (fx.has(Effects.I_FROST_DOCK) && wallpaperPlayer != null) setUpFrost(dockDeco);
+        }
+        // tile_style: drawn after the dock, so the tiles' thickness and outlines lie over the shelf or platform
+        if (look.tiles() != DockStyle.STANDARD) grid.addItemDecoration(new TileLook.Decoration(styleArt, look.dock));
         if (cfg.fadeRows) TopFade.attach(grid, 48 * density);
         // Reduced motion: the tiles are simply there, with no entrance (reloadApps skips it there too).
         if (animations && !reducedMotion) {
@@ -758,6 +862,11 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             @Override
             public void onScrolled(@NonNull RecyclerView rv, int dx, int dy) {
                 if (wallpaperPlayer == null) return;
+                if (fx.has(Effects.I_WALL_DEPTH)) {
+                    // wallpaper_depth: the picture drifts slightly against the grid, as if it sat further back.
+                    wallpaperPlayer.setDepthOffset(-rv.computeVerticalScrollOffset()
+                            * fx.level(Effects.I_WALL_DEPTH, 0.03f, 0.05f, 0.08f));
+                }
                 wallpaperPlayer.scrolledAway(rv.canScrollVertically(-1)
                         && rv.computeVerticalScrollOffset() > captionScrollSlop);
             }
@@ -846,8 +955,9 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             ((TextView) btnSettings).setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_home_settings_pill, 0, 0, 0);
         }
         btnSettings.setOnClickListener(v -> {
-            if (launcherSettingsButton) startActivityForResult(
-                    new Intent(this, LauncherSettingsActivity.class), LAUNCHER_SETTINGS_REQUEST);
+            if (fx.has(Effects.I_CONTROL)) showControlCenter();
+            else if (launcherSettingsButton) startActivityForResult(
+                    new Intent(this, AppearanceActivity.class), LAUNCHER_SETTINGS_REQUEST);
             else open(systemIntent(Settings.ACTION_SETTINGS));
         });
         btnReorder = findViewById(R.id.btnReorder);
@@ -883,7 +993,10 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             ((TextView) btnSettings).setText(R.string.settings);
             ((TextView) btnSettings).setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_settings, 0, 0, 0);
             if (!iconOnlyButtons) makeIconOnly((TextView) btnSettings);
-            btnSettings.setOnClickListener(v -> showTopMenu());
+            btnSettings.setOnClickListener(v -> {
+                if (fx.has(Effects.I_CONTROL)) showControlCenter();
+                else showTopMenu();
+            });
             // The lone gear sits at the header's middle, not on its bottom line like the row of pills.
             LinearLayout topButtons = findViewById(R.id.topButtons);
             RelativeLayout.LayoutParams tlp = (RelativeLayout.LayoutParams) topButtons.getLayoutParams();
@@ -943,6 +1056,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             }
         }
         if (festive) applyFestiveSkin((TextView) btnInputs, (TextView) btnSettings);
+        if (look.topBar() != DockStyle.STANDARD) applyTopBarStyle(look.topBar());
 
         // Hide the glass when focus leaves the tiles.
         // Taken off in onDestroy: recreate() keeps the window, and a listener left on it held every earlier Home.
@@ -1055,7 +1169,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     private boolean openLauncherSettingsIfAsked(Intent intent) {
         if (intent == null || !ACTION_LAUNCHER_SETTINGS.equals(intent.getAction())) return false;
         setIntent(new Intent(Intent.ACTION_MAIN));
-        startActivityForResult(new Intent(this, LauncherSettingsActivity.class), LAUNCHER_SETTINGS_REQUEST);
+        startActivityForResult(new Intent(this, AppearanceActivity.class), LAUNCHER_SETTINGS_REQUEST);
         return true;
     }
 
@@ -1099,10 +1213,32 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         tileRefresh.onStart();
     }
 
+    /**
+     * Launcher settings > Wallpaper > Vignette: darker screen edges, one static gradient above the wallpaper and the
+     * theme's glow and below everything else, so it shows with every theme. Nothing is added when it is off.
+     */
+    private void addVignette(int percent) {
+        if (percent <= 0 || ambient == null || ambient.getParent() != root) return;
+        android.util.DisplayMetrics m = getResources().getDisplayMetrics();
+        android.graphics.drawable.GradientDrawable shade = new android.graphics.drawable.GradientDrawable();
+        shade.setGradientType(android.graphics.drawable.GradientDrawable.RADIAL_GRADIENT);
+        shade.setGradientRadius((float) Math.hypot(m.widthPixels, m.heightPixels) / 2f);
+        int edge = (Math.round(Math.min(80, percent) * 2.55f) & 0xFF) << 24;
+        // Clear in the middle third, then a steady fall-off to the chosen darkness at the corners.
+        int mid = (Math.round(Math.min(80, percent) * 2.55f * 0.35f) & 0xFF) << 24;
+        shade.setColors(new int[]{0, mid, edge});
+        View vignette = new View(this);
+        vignette.setBackground(shade);
+        vignette.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        root.addView(vignette, root.indexOfChild(ambient) + 1, new android.widget.FrameLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT));
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
         resumed = true;
+        if (glassShown) breathe(true);
         // A festival that started or ended while Home was in the background: rebuild with or without it.
         if (festive != festival.active(LocalDate.now())) {
             recreate();
@@ -1115,6 +1251,10 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             recreate();
             return;
         }
+        getSharedPreferences(Config.SETTINGS_NAME, MODE_PRIVATE).registerOnSharedPreferenceChangeListener(lateSettings);
+        getWindow().getDecorView().postDelayed(themePreview, 5000);
+        handler.removeCallbacks(styleTick);
+        handler.post(styleTick);
         restartIdleClock();
         promptsPaused = false;
         if (grid.getAdapter() == null) grid.setAdapter(adapter);   // dropped by onTrimMemory
@@ -1319,6 +1459,9 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     protected void onPause() {
         super.onPause();
         resumed = false;
+        breathe(false);
+        getSharedPreferences(Config.SETTINGS_NAME, MODE_PRIVATE).unregisterOnSharedPreferenceChangeListener(lateSettings);
+        getWindow().getDecorView().removeCallbacks(themePreview);
         // No UP reaches a paused Home, so a vendor-key hold it saw go down would still open its app later.
         // Only Home's own share is dropped: a key service that saw the same DOWN keeps its hold.
         RemoteKeys.release(this);
@@ -1330,7 +1473,12 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         hero.animate().cancel();
         ambient.animate().cancel();
         heroArt.animate().cancel();
+        if (!heroShown) {   // a fade-out cut short must not stay half visible
+            hero.setAlpha(0f);
+            heroArt.setAlpha(0f);
+        }
         handler.removeCallbacks(minuteTick);
+        handler.removeCallbacks(styleTick);
         handler.removeCallbacks(openWhenOnline);
         startPending = null;   // leaving Home before the network came back: the boot's app stays closed
         stopStats();
@@ -1398,6 +1546,8 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        if (clicks != null) clicks.release();
+        stopJiggle();
         ViewTreeObserver tree = getWindow().getDecorView().getViewTreeObserver();
         if (tree.isAlive()) tree.removeOnGlobalFocusChangeListener(glassFocusListener);
         RemoteKeys.release(this);
@@ -1451,7 +1601,11 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
         // A real key, not onUserInteraction: that also runs when the firmware starts Live TV over Home at power-on.
-        if (event.getAction() == KeyEvent.ACTION_DOWN) HomeKeyService.keyOnHome();
+        if (event.getAction() == KeyEvent.ACTION_DOWN) {
+            HomeKeyService.keyOnHome();
+            lastKeyAt = android.os.SystemClock.uptimeMillis();
+            if (shelfShowIndex >= 0 && hs.slideshow) endShelfShow();
+        }
         if (homeIgnoreChannelKeys && RemoteKeys.isChannelKey(event.getKeyCode())) return true;
         // Vendor keys (TCL Netflix button, 4062) never reach the key services, only the focused window, so their
         // "hold:" entries run here too or nowhere. Only while resumed: onPause releases Home's holds, and a DOWN
@@ -1545,6 +1699,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         adapter.setReordering(true);
         if (adapter.hasEmptySlots()) reloadTiles();   // every position must hold a tile that can move
         reordering = true;
+        if (fx.has(Effects.I_JIGGLE)) startJiggle();
         orderAtStart = adapter.movableKeys();
         glass.setAccent(REORDER_ACCENT);
         btnReorder.setActivated(true);
@@ -1669,7 +1824,35 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     private void dimOthers() {
         for (int i = 0; i < grid.getChildCount(); i++) {
             View item = grid.getChildAt(i);
-            item.setAlpha(tileAlpha(grid.getChildAdapterPosition(item)));
+            int pos = grid.getChildAdapterPosition(item);
+            item.animate().cancel();
+            item.setAlpha(itemAlpha(pos));
+            item.setScaleX(depthScale(pos));
+            item.setScaleY(depthScale(pos));
+        }
+    }
+
+    /** A tile's alpha with depth_focus's receding tiles folded in; reorder dimming wins when it is darker. */
+    private float itemAlpha(int pos) {
+        return Math.min(tileAlpha(pos), depthOn() && pos != depthFocus ? fx.depthAlpha() : 1f);
+    }
+
+    private float depthScale(int pos) {
+        return depthOn() && pos != depthFocus ? fx.depthScale() : 1f;
+    }
+
+    private boolean depthOn() {
+        return fx.depth && depthFocus >= 0 && !reordering && movingKey == null && !dockEditing;
+    }
+
+    /** depth_focus: every attached tile glides to its depth (the focused one forward, the rest back). */
+    private void applyDepth() {
+        for (int i = 0; i < grid.getChildCount(); i++) {
+            View item = grid.getChildAt(i);
+            int pos = grid.getChildAdapterPosition(item);
+            float s = depthScale(pos);
+            item.animate().alpha(itemAlpha(pos)).scaleX(s).scaleY(s).setDuration(220)
+                    .setInterpolator(new android.view.animation.PathInterpolator(0.2f, 0f, 0f, 1f)).start();
         }
     }
 
@@ -1690,9 +1873,10 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         dockEditAppKey = null;
         drop();
         reordering = false;
+        stopJiggle();
         dimOthers();   // drop() ran while reordering was still on; restore full brightness now the mode is off
         adapter.setReordering(false);
-        glass.setAccent(festive ? festival.accentColor() : 0);
+        glass.setAccent(fixedAccent);
         btnReorder.setActivated(false);
         List<String> keys = adapter.movableKeys();
         List<String> before = orderAtStart;
@@ -1828,6 +2012,30 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
 
     @Override
     public void onTileFocused(int position, View card) {
+        if (hs.autoHide) hideHeader(!singleRow && position >= COLUMNS);
+        long pressAt = AppAdapter.lastArrowAt;
+        if (clicks != null && ClickTick.shouldTick(android.os.SystemClock.uptimeMillis(), pressAt, tickedArrowAt)) {
+            tickedArrowAt = pressAt;   // one tick per press, however often this tile is handled again
+            float v = fx.level(Effects.I_CLICK, 0.25f, 0.5f, 0.85f);
+            clicks.play(tickId, v, v, 1, 0, 1f);
+        }
+        if (fx.has(Effects.I_HERO) && cinematic && heroArt != null && position < COLUMNS) {
+            // hero_parallax: the shelf's art pans a little with the focused column, as Apple TV's Top Shelf does.
+            float k = fx.level(Effects.I_HERO, 8f, 14f, 20f) * density;
+            if (heroPan != null) heroPan.cancel();
+            heroArt.setScaleX(1.08f);
+            heroArt.setScaleY(1.08f);
+            heroPan = android.animation.ObjectAnimator.ofFloat(heroArt, View.TRANSLATION_X,
+                    -(position % COLUMNS - (COLUMNS - 1) / 2f) * k);
+            heroPan.setDuration(900);
+            heroPan.setInterpolator(new android.view.animation.DecelerateInterpolator(1.6f));
+            heroPan.start();
+        }
+        if (fx.has(Effects.I_ANCHOR) && dockRow && !singleRow && position >= COLUMNS) anchor(position, card);
+        if (fx.depth && depthFocus != position) {
+            depthFocus = position;
+            applyDepth();
+        }
         lastFocused = position;
         lastFocusedKey = adapter.keyAt(position);
         // Focus restored before the first layout (cold start): the tile has no size yet, and the glass
@@ -1841,7 +2049,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         // Tile rect in root coordinates, using layout positions (ignores the scale animation).
         Rect r = tileRect;
         r.set(0, 0, card.getWidth(), card.getHeight());
-        root.offsetDescendantRectToMyCoords(card, r);
+        toRoot(card, r);
         float pad = 6f * density;        // matches GlassView's glow inset
         float scale = adapter.focusScale();
         float w = card.getWidth() * scale + 2 * pad;
@@ -1849,7 +2057,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         float x = r.exactCenterX() - w / 2f;
         // advanced_effects lifts a focused grid tile by 4dp and the glass follows it; dock tiles stay put (#2135).
         boolean lifted = advancedEffects && !DockSlots.inDockRow(dockRow, singleRow, position, COLUMNS);
-        float y = r.exactCenterY() - h / 2f - (lifted ? 4f * density : 0f);
+        float y = r.exactCenterY() - h / 2f - (lifted ? fx.tileLiftDp() * density : 0f);
 
         ViewGroup.LayoutParams lp = glass.getLayoutParams();
         if (lp.width != (int) w || lp.height != (int) h || card.getWidth() != glassCardW) {
@@ -1861,16 +2069,19 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         }
         glassCardW = card.getWidth();
         glassCardRect.set(r);
+        // a tile_style tile shows its own focus (outline, ring, lift): the floating glass would double it
+        glass.setVisibility(adapter.lookAt(position) != DockStyle.STANDARD ? View.INVISIBLE : View.VISIBLE);
         glassTargetX = x;
         glassTargetY = y;
         // Cinematic shelf: the highlight glows in the dock app's colour, plain white in the grid (and on the dock with
         // cinematic_white_focus). app_glow: every tile. In a single row every tile is the dock's kind.
-        boolean coloured = (appGlow || cinematic && !cinematicWhiteFocus && (singleRow || position < COLUMNS)) && !festive;
+        boolean coloured = (appGlow || cinematic && !cinematicWhiteFocus && (singleRow || position < COLUMNS)) && fixedAccent == 0;
         int accent = coloured ? adapter.ambientColorAt(position) : 0;
-        if ((cinematic || appGlow) && !festive && accent != glassAccent) {
+        if ((cinematic || appGlow) && fixedAccent == 0 && accent != glassAccent) {
             glassAccent = accent;
             glass.setAccent(accent);
         }
+        if (breathe != null) placeGlow(position, card, scale);
         if (!glassShown) {
             springX.cancel();
             springY.cancel();
@@ -1879,6 +2090,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             if (animations && !reducedMotion) glass.animate().alpha(1f).setDuration(180).start();
             else glass.setAlpha(1f);
             glassShown = true;
+            breathe(true);
         } else if (!animations) {
             springX.cancel();
             springY.cancel();
@@ -1927,7 +2139,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         // cold start can leave the glass at the right size and the wrong place. Comparing the rect catches that.
         Rect r = tileRect;
         r.set(0, 0, card.getWidth(), card.getHeight());
-        root.offsetDescendantRectToMyCoords(card, r);
+        toRoot(card, r);
         if (!glassShown || card.getWidth() != glassCardW || glass.getWidth() != w || glass.getHeight() != h
                 || !glassCardRect.equals(r)) {
             onTileFocused(pos, card);
@@ -1939,7 +2151,21 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     private void showHero(int position, float dockTopInRoot) {
         String label = adapter.labelAt(position);
         int color = adapter.ambientColorAt(position);
-        float y = dockTopInRoot - 14 * density - 26 * density - hero.getHeight();
+        float y0 = dockTopInRoot - 14 * density - 26 * density - hero.getHeight();
+        // A taller header (an analog or large clock) must not run into the shelf: start the shelf under the header
+        // and shrink it to the room left above the dock.
+        float headerBottom = headerBottomInRoot() + 8 * density;
+        float scale = 1f;
+        if (y0 < headerBottom && hero.getHeight() > 0) {
+            float room = dockTopInRoot - 40 * density - headerBottom;
+            scale = Math.max(0.55f, Math.min(1f, room / hero.getHeight()));
+            y0 = headerBottom;
+        }
+        final float y = y0;
+        hero.setPivotX(0f);
+        hero.setPivotY(0f);
+        hero.setScaleX(scale);
+        hero.setScaleY(scale);
         boolean changed = !label.contentEquals(heroName.getText());
         if (cinematic && heroArtAlpha > 0f) showHeroArt(position);
 
@@ -2008,6 +2234,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     private void fillHero(int position, String label) {
         heroName.setText(label);
         if (!cinematic) return;
+        if (recentsRow != null) fillRecents();
         updateHeroMeta(position);
         updateHeroDots(position);
     }
@@ -2019,10 +2246,13 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
      * scrimPercent of its strength (cinematic_scrim). cinematic_art 0 leaves the artwork out, 0 percent the scrim.
      */
     private void setUpCinematicShelf(int scrimPercent) {
-        heroName.setTextSize(TypedValue.COMPLEX_UNIT_SP, 68f);
+        heroName.setTextSize(TypedValue.COMPLEX_UNIT_SP, 68f * HeaderStyle.scale(hs.dockTitleSize));
         heroName.setLetterSpacing(-0.025f);
         heroMeta.setVisibility(View.INVISIBLE);   // keeps its height, so the name does not jump when it fills in
         heroDots.setVisibility(heroDotsShown ? View.VISIBLE : View.GONE);
+        // shelf_style is no longer offered in Settings (the art is already a blur, and "wallpaper" equals Colour
+        // strength Off), so a stored value must not change the backdrop with no row left to undo it.
+        if (hs.recents) setUpRecents();
         heroArt.setVisibility(heroArtAlpha > 0f ? View.VISIBLE : View.GONE);
         // One stretched bitmap: apply its alpha while drawing instead of through an offscreen buffer.
         heroArt.forceHasOverlappingRendering(false);
@@ -2219,12 +2449,8 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     private void showGlowOnly(int position) {
         int color = adapter.ambientColorAt(position);
         stopAmbientAnimation();
-        hero.animate().cancel();
         ambient.animate().cancel();
-        hero.setAlpha(0f);
-        heroArt.animate().cancel();
-        heroArt.setAlpha(0f);
-        heroShown = false;
+        if (heroShown) fadeShelfOut();   // already in the grid: leave a fade that is still running alone
         if (!ambientGlow) return;
         if (!animations || reducedMotion) {
             setAmbient(color);
@@ -2247,6 +2473,20 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         }).start();
     }
 
+    /** Leaving the dock for the grid: the name goes quickly (the tiles slide up under it), the app's colour slowly. */
+    private void fadeShelfOut() {
+        heroShown = false;
+        hero.animate().cancel();
+        heroArt.animate().cancel();
+        if (!animations) {
+            hero.setAlpha(0f);
+            heroArt.setAlpha(0f);
+            return;
+        }
+        hero.animate().alpha(0f).setDuration(reducedMotion ? Motion.REDUCED_MS : 160).start();
+        heroArt.animate().alpha(0f).setDuration(reducedMotion ? Motion.REDUCED_MS : 700).start();
+    }
+
     private void hideHero() {
         if (!heroShown) return;
         stopAmbientAnimation();
@@ -2265,9 +2505,772 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         }
     }
 
+    /**
+     * The focus glow: a GlowView in the chosen shape, under the glass, following it. It is drawn once into a cached
+     * layer; the animation (glow_anim) only steps the view's alpha about 15 times a second (colour drift also turns
+     * the hue a few times a second, ripple scales a second rim, shimmer moves a small spark), so neither the glass nor
+     * the tiles are redrawn while it moves. Its place and size are copied from the glass in a pre-draw listener, so it
+     * follows the highlight exactly on the frames that draw anyway.
+     */
+    private void setUpBreathing() {
+        ViewGroup parent = (ViewGroup) glass.getParent();
+        breathe = new GlowView(this, fx.glowShape, fx.breatheReachDp(), fx.breatheBlurDp());
+        parent.addView(breathe, parent.indexOfChild(glass), new FrameLayout.LayoutParams(10, 10));
+        if (fx.glowAnim == Effects.RIPPLE) {
+            ripple = new GlowView(this, Effects.RIM, fx.breatheReachDp(), fx.breatheBlurDp());
+            parent.addView(ripple, parent.indexOfChild(glass), new FrameLayout.LayoutParams(10, 10));
+        } else if (fx.glowAnim == Effects.SHIMMER) {
+            spark = new View(this);
+            android.graphics.drawable.GradientDrawable dot = new android.graphics.drawable.GradientDrawable();
+            dot.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+            dot.setGradientType(android.graphics.drawable.GradientDrawable.RADIAL_GRADIENT);
+            dot.setGradientRadius(14f * density);
+            dot.setColors(new int[]{0xFFFFFFFF, 0x99FFFFFF, 0x00FFFFFF});
+            spark.setBackground(dot);
+            spark.setAlpha(0f);
+            int size = Math.round(28f * density);
+            parent.addView(spark, parent.indexOfChild(glass), new FrameLayout.LayoutParams(size, size));
+        }
+        glass.getViewTreeObserver().addOnPreDrawListener(() -> {
+            ViewGroup.LayoutParams g = glass.getLayoutParams();
+            sizeAround(breathe, g, glass.getTranslationX(), glass.getTranslationY());
+            if (ripple != null) sizeAround(ripple, g, glass.getTranslationX(), glass.getTranslationY());
+            return true;
+        });
+        final long period = fx.breathePeriodMs();
+        final float low = fx.breatheMin(), high = fx.breatheMax();
+        final int anim = fx.glowAnim;
+        final long step = anim == Effects.RIPPLE || anim == Effects.SHIMMER ? 50 : BREATHE_STEP_MS;
+        breathing = new Runnable() {
+            @Override public void run() {
+                if (!breathingOn) return;
+                long now = android.os.SystemClock.uptimeMillis();
+                float shown = glass.getAlpha();
+                breathe.setAlpha(glowLevel(anim, now, period, low, high) * shown);
+                if (anim == Effects.DRIFT && (glowStep++ % 4) == 0) {
+                    breathe.setHueShift((float) (22 * Math.sin(2 * Math.PI * (now % 7000) / 7000.0)));
+                } else if (anim == Effects.RIPPLE) {
+                    float p = (now % 2600) / 2600f;
+                    float sc = 1f + 0.28f * p;
+                    ripple.setScaleX(sc);
+                    ripple.setScaleY(sc);
+                    ripple.setAlpha((1f - p) * 0.95f * shown);
+                } else if (anim == Effects.SHIMMER) {
+                    placeSpark((now % 3200) / 3200f, shown);
+                }
+                breathe.postDelayed(this, anim == Effects.STATIC ? 500 : step);   // static: just follows the glass's fade
+            }
+        };
+    }
+
+    /** The glow's brightness for its animation at this moment, between low and high. */
+    private static float glowLevel(int anim, long now, long period, float low, float high) {
+        double t = now / 1000.0;
+        switch (anim) {
+            case Effects.HEARTBEAT: {
+                double p = (now % 1800) / 1800.0;
+                double beat = Math.max(Math.exp(-Math.pow((p - 0.10) / 0.05, 2)),
+                        0.9 * Math.exp(-Math.pow((p - 0.30) / 0.06, 2)));
+                return (float) (low + (high - low) * beat);
+            }
+            case Effects.CANDLE: {
+                double v = 0.78 + 0.11 * Math.sin(t * 7.1) + 0.07 * Math.sin(t * 13.3 + 1) + 0.05 * Math.sin(t * 23.7 + 2);
+                return (float) (high * Math.max(0.45, Math.min(1.0, v)));
+            }
+            case Effects.DRIFT:
+            case Effects.RIPPLE:
+            case Effects.SHIMMER:
+            case Effects.STATIC:
+                return high * 0.85f;
+            default: {
+                double p = (now % period) / (double) period;
+                return (float) (low + (high - low) * (0.5 - 0.5 * Math.cos(2 * Math.PI * p)));
+            }
+        }
+    }
+
+    /** Sizes and places a glow view around the glass (the glass sits marginL/marginT inside it). */
+    private static void sizeAround(GlowView v, ViewGroup.LayoutParams glassLp, float glassX, float glassY) {
+        ViewGroup.LayoutParams b = v.getLayoutParams();
+        int w = glassLp.width + Math.round(v.marginL + v.marginR), h = glassLp.height + Math.round(v.marginT + v.marginB);
+        if (b.width != w || b.height != h) {
+            b.width = w;
+            b.height = h;
+            v.setLayoutParams(b);
+        }
+        v.setTranslationX(glassX - v.marginL);
+        v.setTranslationY(glassY - v.marginT);
+    }
+
+    /** The glow's colour, size and reach for the tile now focused; spill also lights the neighbours. */
+    private void placeGlow(int position, View card, float scale) {
+        int minute = java.time.LocalTime.now().getHour() * 60 + java.time.LocalTime.now().getMinute();
+        int colour = fx.glowColorFor(adapter.ambientColorAt(position), fixedAccent, minute);
+        float w = card.getWidth() * scale, h = card.getHeight() * scale;
+        float radius = AppAdapter.cornerRadius(card.getWidth(), density) * scale;
+        float room = glowRoom(position, card, scale);
+        breathe.configure(w, h, radius, colour, room);
+        if (ripple != null) ripple.configure(w, h, radius, colour, room);
+        java.util.List<android.graphics.RectF> around = tilesAround(position, card);
+        float otherRadius = AppAdapter.cornerRadius(card.getWidth(), density);
+        breathe.setOthers(around, otherRadius);
+        if (ripple != null) ripple.setOthers(around, otherRadius);
+        if (fx.glowShape == Effects.SPILL) spill(position, colour);
+    }
+
+    /** The eight tiles around a focused one, as rects relative to its centre (layout positions, in px). */
+    private java.util.List<android.graphics.RectF> tilesAround(int position, View card) {
+        java.util.List<android.graphics.RectF> out = new java.util.ArrayList<>();
+        RecyclerView.LayoutManager lm = grid.getLayoutManager();
+        if (lm == null) return out;
+        Rect focused = new Rect(0, 0, card.getWidth(), card.getHeight());
+        toRoot(card, focused);
+        int col = position % COLUMNS;
+        for (int dy = -1; dy <= 1; dy++) {
+            for (int dx = -1; dx <= 1; dx++) {
+                if (dx == 0 && dy == 0 || dx < 0 && col == 0 || dx > 0 && col == COLUMNS - 1) continue;
+                int p = position + dx + dy * COLUMNS;
+                View item = p < 0 ? null : lm.findViewByPosition(p);
+                View c = item == null ? null : item.findViewById(R.id.card);
+                if (c == null || c.getWidth() == 0) continue;
+                Rect lr = new Rect(0, 0, c.getWidth(), c.getHeight());
+                toRoot(c, lr);
+                // the tile at rest in its look (lean, sticker turn), from the look's constants: stable, so the glow's
+                // picture for a tile is drawn once and reused, never redrawn while the tiles are still moving
+                int look = adapter.lookAt(p);
+                float[] rb = TileLook.restBounds(look, Math.floorMod(p, COLUMNS), lr.left, lr.top, lr.right, lr.bottom);
+                android.graphics.RectF o = new android.graphics.RectF(rb[0], rb[1], rb[2], rb[3]);
+                o.offset(-focused.exactCenterX(), -focused.exactCenterY());
+                out.add(o);
+            }
+        }
+        return out;
+    }
+
+    /** How far a glow may reach: most of the gap to the next tile, less what the zoomed tile already covers. */
+    private float glowRoom(int position, View card, float scale) {
+        RecyclerView.LayoutManager lm = grid.getLayoutManager();
+        int col = position % COLUMNS;
+        View other = lm == null ? null : lm.findViewByPosition(col < COLUMNS - 1 ? position + 1 : position - 1);
+        View otherCard = other == null ? null : other.findViewById(R.id.card);
+        float gap = 16f * density;
+        if (otherCard != null) {
+            Rect a = new Rect(0, 0, card.getWidth(), card.getHeight()), b = new Rect(0, 0, otherCard.getWidth(), otherCard.getHeight());
+            toRoot(card, a);
+            toRoot(otherCard, b);
+            gap = Math.max(4f * density, Math.abs(b.left - a.left) - card.getWidth());
+        }
+        return Math.max(4f * density, 0.85f * (gap - (scale - 1f) * card.getWidth() / 2f));
+    }
+
+    /** glow_shape spill: the facing edge of each neighbouring tile catches the glow's colour. */
+    private void spill(int position, int colour) {
+        unspill();
+        RecyclerView.LayoutManager lm = grid.getLayoutManager();
+        if (lm == null) return;
+        int col = position % COLUMNS;
+        int[][] around = {{-1, 0}, {1, 0}, {0, -1}, {0, 1}};
+        for (int[] d : around) {
+            if (d[0] < 0 && col == 0 || d[0] > 0 && col == COLUMNS - 1) continue;
+            int p = position + d[0] + d[1] * COLUMNS;
+            View item = p < 0 ? null : lm.findViewByPosition(p);
+            View c = item == null ? null : item.findViewById(R.id.card);
+            if (c == null || c.getWidth() == 0) continue;
+            android.graphics.drawable.GradientDrawable.Orientation o = d[0] < 0 ? android.graphics.drawable.GradientDrawable.Orientation.RIGHT_LEFT
+                    : d[0] > 0 ? android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT
+                    : d[1] < 0 ? android.graphics.drawable.GradientDrawable.Orientation.BOTTOM_TOP
+                    : android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM;
+            android.graphics.drawable.GradientDrawable light = new android.graphics.drawable.GradientDrawable(o,
+                    new int[]{(0x80 << 24) | (colour & 0xFFFFFF), 0x00000000, 0x00000000});
+            light.setBounds(0, 0, c.getWidth(), c.getHeight());
+            c.getOverlay().add(light);
+            spillCards.add(c);
+            spillLights.add(light);
+        }
+    }
+
+    private void unspill() {
+        for (int i = 0; i < spillCards.size(); i++) spillCards.get(i).getOverlay().remove(spillLights.get(i));
+        spillCards.clear();
+        spillLights.clear();
+    }
+
+    /** glow_anim shimmer: the spark's place on the tile's edge, p from 0 to 1 once round. */
+    private void placeSpark(float p, float shown) {
+        float l = breathe.getTranslationX() + breathe.marginL + 6f * density;
+        float t = breathe.getTranslationY() + breathe.marginT + 6f * density;
+        ViewGroup.LayoutParams g = glass.getLayoutParams();
+        float w = g.width - 12f * density, h = g.height - 12f * density, per = 2 * (w + h), d = p * per, x, y;
+        if (d < w) { x = l + d; y = t; }
+        else if (d < w + h) { x = l + w; y = t + (d - w); }
+        else if (d < 2 * w + h) { x = l + w - (d - w - h); y = t + h; }
+        else { x = l; y = t + h - (d - 2 * w - h); }
+        spark.setTranslationX(x - spark.getWidth() / 2f);
+        spark.setTranslationY(y - spark.getHeight() / 2f);
+        spark.setAlpha(shown);
+    }
+
+    private void breathe(boolean on) {
+        if (breathing == null) return;
+        if (on && resumed) {
+            if (!breathingOn) {
+                breathingOn = true;
+                if (fx.glowAnim == Effects.STATIC) breathe.setAlpha(glowLevel(Effects.STATIC, 0, 1, 0, fx.breatheMax()) * glass.getAlpha());
+                breathe.post(breathing);
+            }
+        } else if (breathingOn) {
+            breathingOn = false;
+            breathe.removeCallbacks(breathing);
+            breathe.setAlpha(0f);
+            if (ripple != null) ripple.setAlpha(0f);
+            if (spark != null) spark.setAlpha(0f);
+            unspill();
+        }
+    }
+
+
+    /**
+     * clock_type analog (AnalogClock with Android's own faces, API 31+), clock_color / clock_accent / clock_face_color,
+     * clock_bg and clock_glow_style. Everything here is drawn once: no animation is added.
+     */
+    private void applyClockLook(TextClock clock, TextClock ampm, TextClock date) {
+        int glowFallback = fixedAccent != 0 ? fixedAccent : Festival.parseColor(fx.glowColor);
+        int accent = hs.accent(glowFallback);
+        int glow = hs.analogStyle == HeaderStyle.NEON && hs.analog && hs.glow == 0 ? accent : hs.glowColor(glowFallback);
+        LinearLayout row = (LinearLayout) clock.getParent();
+        // The halo reaches past the clock: let it draw outside the row and the header block.
+        row.setClipChildren(false);
+        row.setClipToPadding(false);
+        if (clockBlock instanceof ViewGroup) ((ViewGroup) clockBlock).setClipChildren(false);
+        View clockView = clock;
+        if (hs.showAnalog(android.os.Build.VERSION.SDK_INT)) {
+            clockView = analogClock(accent, glow);
+            row.addView(clockView, row.indexOfChild(clock));
+            clock.setVisibility(View.GONE);
+            ampm.setVisibility(View.GONE);
+            View divider = findViewById(R.id.clockDivider);
+            if (divider != null) {
+                ((LinearLayout.LayoutParams) divider.getLayoutParams()).gravity = Gravity.CENTER_VERTICAL;
+            }
+            View dateColumn = (View) date.getParent();
+            ((LinearLayout.LayoutParams) dateColumn.getLayoutParams()).gravity = Gravity.CENTER_VERTICAL;
+        } else {
+            if (hs.clockColor != 0) {
+                clock.setTextColor(hs.clockColor);
+                ampm.setTextColor((hs.clockColor & 0xFFFFFF) | 0xB3000000);
+            }
+            if (glow != 0) clock.setShadowLayer(18 * density, 0, 0, (glow & 0xFFFFFF) | 0xCC000000);
+        }
+        // The disc (3) is drawn behind the analog dial; with the digital clock it falls back to the soft shadow.
+        int background = hs.background == 3 && !hs.showAnalog(android.os.Build.VERSION.SDK_INT) ? 1 : hs.background;
+        switch (background) {
+            case 1: {   // soft shadow: a dark radial behind clock and date
+                android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
+                g.setGradientType(android.graphics.drawable.GradientDrawable.RADIAL_GRADIENT);
+                g.setGradientRadius(260 * density);
+                g.setColors(new int[]{0x8C000000, 0x00000000});
+                row.setBackground(g);
+                break;
+            }
+            case 2: {   // frosted pill, the dock's glass look
+                android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable(
+                        android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM, new int[]{0x2EFFFFFF, 0x14FFFFFF});
+                g.setCornerRadius(999 * density);
+                g.setStroke(Math.round(density), 0x40FFFFFF);
+                row.setBackground(g);
+                // The pill hugs the clock and the date instead of running across the header.
+                ViewGroup.LayoutParams rlp = row.getLayoutParams();
+                rlp.width = ViewGroup.LayoutParams.WRAP_CONTENT;
+                row.setLayoutParams(rlp);
+                View dateCol = (View) date.getParent();
+                LinearLayout.LayoutParams dlp = (LinearLayout.LayoutParams) dateCol.getLayoutParams();
+                dlp.width = ViewGroup.LayoutParams.WRAP_CONTENT;
+                dlp.weight = 0f;
+                dateCol.setLayoutParams(dlp);
+                int p = Math.round(16 * density);
+                row.setPadding(p + Math.round(8 * density), Math.round(8 * density), p + Math.round(8 * density), Math.round(8 * density));
+                break;
+            }
+            default:
+        }
+    }
+
+    /**
+     * Moves r from v's coordinates to root's, and returns true; false (r untouched) when v is no longer inside root,
+     * as when a view was swapped out by a rebuild while a layout pass still points at it. That used to crash Home.
+     */
+    private boolean toRoot(View v, Rect r) {
+        for (android.view.ViewParent p = v == null ? null : v.getParent(); p != null; p = p.getParent()) {
+            if (p == root) {
+                root.offsetDescendantRectToMyCoords(v, r);
+                return true;
+            }
+        }
+        android.util.Log.w("tvhome", "toRoot: view not in root: " + v);
+        return false;
+    }
+
+    /** The bottom of the clock, date and greeting block, in root coordinates. */
+    private float headerBottomInRoot() {
+        if (clockBlock == null || clockBlock.getHeight() == 0) return 0f;
+        Rect r = new Rect(0, 0, clockBlock.getWidth(), clockBlock.getHeight());
+        return toRoot(clockBlock, r) ? r.bottom : 0f;
+    }
+
+    /** The analog clock in the chosen style; its dial on a dark disc (clock_bg disc) and a soft halo when asked. */
+    private View analogClock(int accent, int glow) {
+        int size = Math.round(hs.analogDp() * density);
+        android.widget.FrameLayout box = new android.widget.FrameLayout(this);
+        if (glow != 0 || hs.background == 3) {
+            ImageView halo = new ImageView(this);
+            halo.setImageBitmap(clockHalo(size, glow, hs.background == 3));
+            int pad = Math.round(size * 0.25f);
+            android.widget.FrameLayout.LayoutParams hlp = new android.widget.FrameLayout.LayoutParams(size + 2 * pad, size + 2 * pad);
+            hlp.leftMargin = -pad;
+            hlp.topMargin = -pad;
+            box.addView(halo, hlp);
+            box.setClipChildren(false);
+            box.setClipToPadding(false);
+        }
+        android.widget.AnalogClock c = new android.widget.AnalogClock(this);
+        int style = hs.analogStyle, hand = hs.handColor(), face = hs.face();
+        if (style == HeaderStyle.NEON) {
+            hand = accent;
+            face = accent;
+        }
+        int dial = style == HeaderStyle.MATERIAL ? R.drawable.clk_fw_dial : style == HeaderStyle.CLASSIC ? R.drawable.clk_classic_dial
+                : style == HeaderStyle.GLASS ? R.drawable.clk_glass_dial : style == HeaderStyle.DOTS ? R.drawable.clk_dots_dial
+                : R.drawable.clk_desk_dial;
+        boolean fwHands = style == HeaderStyle.MATERIAL || style == HeaderStyle.DOTS;
+        // custom dials and hands need Android 12 (API 31); older TVs keep the platform's own analog clock
+        if (android.os.Build.VERSION.SDK_INT >= 31) {
+            c.setDial(icon(dial, style == HeaderStyle.GLASS ? 0 : face));
+            c.setHourHand(icon(fwHands ? R.drawable.clk_fw_hour : R.drawable.clk_desk_hour,
+                    style == HeaderStyle.MATERIAL && hs.clockColor == 0 ? 0xFF3B3F9A : hand));
+            c.setMinuteHand(icon(fwHands ? R.drawable.clk_fw_minute : R.drawable.clk_desk_minute,
+                    style == HeaderStyle.MATERIAL && hs.clockColor == 0 ? 0xFF7B6FD6 : hand));
+            c.setSecondHand(hs.seconds ? icon(R.drawable.clk_desk_second, accent) : null);
+        }
+        box.addView(c, new android.widget.FrameLayout.LayoutParams(size, size));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(size, size);
+        lp.gravity = Gravity.CENTER_VERTICAL;
+        box.setLayoutParams(lp);
+        return box;
+    }
+
+    private android.graphics.drawable.Icon icon(int res, int tint) {
+        android.graphics.drawable.Icon i = android.graphics.drawable.Icon.createWithResource(this, res);
+        return tint == 0 ? i : i.setTint(tint);
+    }
+
+    /** A soft ring of light (glow) and/or a dark disc behind the dial, drawn once into a small bitmap. */
+    private Bitmap clockHalo(int size, int glow, boolean disc) {
+        int pad = Math.round(size * 0.25f), w = size + 2 * pad;
+        Bitmap b = Bitmap.createBitmap(w, w, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(b);
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        float cx = w / 2f, r = size / 2f;
+        if (disc) {
+            p.setColor(0xB30C0E14);
+            c.drawCircle(cx, cx, r * 1.02f, p);
+        }
+        if (glow != 0) {
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(r * 0.12f);
+            p.setColor((glow & 0xFFFFFF) | 0xCC000000);
+            p.setMaskFilter(new android.graphics.BlurMaskFilter(r * 0.18f, android.graphics.BlurMaskFilter.Blur.NORMAL));
+            c.drawCircle(cx, cx, r * 0.98f, p);
+        }
+        return b;
+    }
+
+    private static void scaleText(TextView t, int sizeIndex) {
+        float s = HeaderStyle.scale(sizeIndex);
+        if (t != null && s != 1f) t.setTextSize(TypedValue.COMPLEX_UNIT_PX, t.getTextSize() * s);
+    }
+
+    /** clock_font, clock_size, clock_weight, clock_seconds, clock_position, date_font, date_format. */
+    private void applyHeaderStyle() {
+        TextClock clock = findViewById(R.id.clock), date = findViewById(R.id.date), ampm = findViewById(R.id.ampm);
+        int weight = hs.clockWeightValue();
+        Typeface clockFace = hs.clockFont >= 0 ? HeaderStyle.typeface(this, hs.clockFont, weight)
+                : (hs.clockWeight != 0 && android.os.Build.VERSION.SDK_INT >= 28 ? Typeface.create(clock.getTypeface(), weight, false) : null);
+        if (clockFace != null) {
+            clock.setTypeface(clockFace);
+            if (hs.clockFont >= 0) ampm.setTypeface(HeaderStyle.typeface(this, hs.clockFont, 400));
+        }
+        if (hs.clockSize != 1) clock.setTextSize(TypedValue.COMPLEX_UNIT_SP, hs.clockSp());
+        // date_size, greeting_size, dock_title_size: presets on each item's own size (the cinematic shelf sets its
+        // larger name itself, already scaled).
+        scaleText(date, hs.dateSize);
+        if (lunarDate != null) scaleText(lunarDate, hs.dateSize);
+        scaleText(greeting, hs.greetingSize);
+        if (!cinematic) scaleText(heroName, hs.dockTitleSize);
+        if (hs.seconds) {
+            clock.setFormat12Hour("h:mm:ss");
+            clock.setFormat24Hour("HH:mm:ss");
+            ClockFormat.apply(clock, clockFormat);   // the seconds patterns must keep the chosen 12/24 hours
+        }
+        if (hs.dateFont >= 0) {
+            Typeface f = HeaderStyle.typeface(this, hs.dateFont, 400);
+            if (f != null) date.setTypeface(f);
+        }
+        String pattern = hs.datePattern();
+        if (pattern == null) {
+            date.setVisibility(View.GONE);
+            View divider = findViewById(R.id.clockDivider);
+            if (divider != null) divider.setVisibility(View.GONE);
+        } else if (hs.dateFormat != 0) {
+            date.setFormat12Hour(pattern);
+            date.setFormat24Hour(pattern);
+        }
+        // Custom greeting only changes the text: Greeting off (show_greeting) still hides it.
+        if (hs.center) {
+            greeting.setGravity(Gravity.CENTER_HORIZONTAL);
+            LinearLayout row = (LinearLayout) clock.getParent();
+            row.setGravity(Gravity.CENTER_HORIZONTAL);
+            // The row itself centred too: the frosted pill makes it wrap the clock, and gravity inside a row that
+            // wraps its content does nothing.
+            if (row.getLayoutParams() instanceof LinearLayout.LayoutParams) {
+                LinearLayout.LayoutParams rowLp = (LinearLayout.LayoutParams) row.getLayoutParams();
+                rowLp.gravity = Gravity.CENTER_HORIZONTAL;
+                row.setLayoutParams(rowLp);
+            }
+            View dateColumn = (View) date.getParent();
+            LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) dateColumn.getLayoutParams();
+            lp.width = ViewGroup.LayoutParams.WRAP_CONTENT;
+            lp.weight = 0f;
+            // date_below_clock moved the date under the clock's row: centre it under the clock as well.
+            if (dateColumn.getParent() == row.getParent()) lp.gravity = Gravity.CENTER_HORIZONTAL;
+            dateColumn.setLayoutParams(lp);
+        }
+        if (hs.slideshow && cinematic) startShelfShow();
+        applyClockLook(clock, ampm, date);
+        if (hs.clockFont >= 0 || hs.clockSize != 1 || hs.dateFont >= 0) {
+            // A decorative font at a large size is drawn from its outlines, not the glyph cache: on its own layer it
+            // is drawn once per change (each minute or second) instead of on every frame Home redraws.
+            clock.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+            date.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+            // a layer is clipped to the view: give the clock's glow (its text shadow) room inside it, and take the
+            // same room back with negative margins so nothing moves
+            float glowR = clock.getShadowRadius();
+            if (glowR > 0f && clock.getLayoutParams() instanceof ViewGroup.MarginLayoutParams) {
+                int room = Math.round(glowR * 1.2f);
+                clock.setPadding(clock.getPaddingLeft() + room, clock.getPaddingTop() + room,
+                        clock.getPaddingRight() + room, clock.getPaddingBottom() + room);
+                ViewGroup.MarginLayoutParams m = (ViewGroup.MarginLayoutParams) clock.getLayoutParams();
+                m.leftMargin -= room;
+                m.topMargin -= room;
+                m.rightMargin -= room;
+                m.bottomMargin -= room;
+                clock.setLayoutParams(m);
+            }
+        }
+    }
+
+    /**
+     * top_bar_style (TopBarStyle): a backdrop round the clock and date (the clock keeps its own style), and the top
+     * bar buttons' backdrops, colours and focus in the same style. The buttons sit level with the backdrop's middle.
+     */
+    private void applyTopBarStyle(int style) {
+        StyleArt art = styleArt;
+        float u = art.u;
+        TextClock clock = findViewById(R.id.clock), date = findViewById(R.id.date), ampm = findViewById(R.id.ampm);
+        LinearLayout row = (LinearLayout) clock.getParent();
+        View dateColumn = (View) date.getParent();
+        // the backdrop wraps the clock row, or with the date moved under it, the whole clock block
+        View target = dateColumn.getParent() == row ? row : clockBlock;
+        ViewGroup.LayoutParams tlp = target.getLayoutParams();
+        tlp.width = ViewGroup.LayoutParams.WRAP_CONTENT;
+        target.setLayoutParams(tlp);
+        if (dateColumn.getParent() == row) {
+            LinearLayout.LayoutParams dlp = (LinearLayout.LayoutParams) dateColumn.getLayoutParams();
+            dlp.width = ViewGroup.LayoutParams.WRAP_CONTENT;
+            dlp.weight = 0f;
+            dateColumn.setLayoutParams(dlp);
+        }
+        float[] pad = TopBarStyle.padding(style);
+        target.setPadding(Math.round(pad[0] * u), Math.round(pad[1] * u), Math.round(pad[2] * u), Math.round(pad[3] * u));
+        target.setBackground(new TopBarStyle.Backdrop(style, art));
+        // a big clock (a large analog dial) gets room to breathe: the padding grows with what it wraps
+        target.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            int[] want = TopBarStyle.fitPadding(style, u, v.getHeight() - v.getPaddingTop() - v.getPaddingBottom());
+            if (want[0] != v.getPaddingLeft() || want[1] != v.getPaddingTop() || want[2] != v.getPaddingRight()
+                    || want[3] != v.getPaddingBottom()) {
+                v.post(() -> v.setPadding(want[0], want[1], want[2], want[3]));
+            }
+        });
+        if (target == row) row.setGravity(Gravity.CENTER_VERTICAL | (hs.center ? Gravity.CENTER_HORIZONTAL : Gravity.LEFT));
+        for (View v = target; v != null && v != root; v = v.getParent() instanceof View ? (View) v.getParent() : null) {
+            if (v instanceof ViewGroup) {
+                ((ViewGroup) v).setClipChildren(false);
+                ((ViewGroup) v).setClipToPadding(false);
+            }
+        }
+        View divider = findViewById(R.id.clockDivider);
+        if (divider != null && divider.getLayoutParams() instanceof LinearLayout.LayoutParams) {
+            LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) divider.getLayoutParams();
+            lp.gravity = Gravity.CENTER_VERTICAL;
+            lp.bottomMargin = 0;
+            if (style == DockStyle.PILL) {
+                lp.height = Math.round(70 * u);
+                divider.setBackgroundColor(0x73FFFFFF);
+            }
+            divider.setLayoutParams(lp);
+        }
+        if (dateColumn.getParent() == row && dateColumn.getLayoutParams() instanceof LinearLayout.LayoutParams) {
+            LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) dateColumn.getLayoutParams();
+            lp.gravity = Gravity.CENTER_VERTICAL;
+            lp.bottomMargin = 0;
+            dateColumn.setLayoutParams(lp);
+        }
+        boolean digital = clock.getVisibility() == View.VISIBLE;
+        if (style == DockStyle.PAPER) {
+            // dark ink on the yellow note
+            if (digital && hs.clockColor == 0) clock.setTextColor(0xFF2B2B2B);
+            ampm.setTextColor(0xB32B2B2B);
+            date.setTextColor(0xFF444444);
+            if (lunarDate != null) lunarDate.setTextColor(0xB3444444);
+            if (shamsiDate != null) shamsiDate.setTextColor(0xFF444444);
+            target.setRotation(-2f);
+        } else if (style == DockStyle.WOOD) {
+            if (digital && hs.clockColor == 0) {
+                clock.setTextColor(0xFFFFF6E6);
+                if (clock.getShadowRadius() == 0) clock.setShadowLayer(1f, 0, 2 * u, 0xFF4A2A10);
+            }
+            date.setTextColor(0xFFFFE7C4);
+        } else if (style == DockStyle.HOVER) {
+            if (digital && hs.clockColor == 0) clock.setTextColor(0xFFE8F9FF);
+            date.setTextColor(0xFF5FE3FF);
+        } else if (style == DockStyle.PILL) {
+            date.setTextColor(Color.WHITE);
+        }
+
+        // the buttons: level with the backdrop's middle, each with the style's backdrop and ink
+        LinearLayout buttons = findViewById(R.id.topButtons);
+        RelativeLayout.LayoutParams blp = (RelativeLayout.LayoutParams) buttons.getLayoutParams();
+        blp.addRule(RelativeLayout.ALIGN_TOP, R.id.leftBlock);
+        blp.addRule(RelativeLayout.ALIGN_BOTTOM, R.id.leftBlock);
+        blp.bottomMargin = 0;
+        buttons.setLayoutParams(blp);
+        buttons.setGravity(Gravity.CENTER_VERTICAL);
+        buttons.setClipChildren(false);
+        buttons.setClipToPadding(false);
+        ColorStateList ink = TopBarStyle.inkList(style);
+        int shown = 0;
+        LinearLayout holder = buttons;
+        if (style == DockStyle.PILL) {
+            // one segmented capsule round the buttons, the focused one a white segment
+            int p4 = Math.round(8 * u);
+            buttons.setPadding(p4, p4, p4, p4);
+            buttons.setBackground(new TopBarStyle.Segments(art, buttons, p4));
+            buttons.setPadding(p4, 0, p4, 0);
+        }
+        for (int i = 0; i < holder.getChildCount(); i++) {
+            View v = holder.getChildAt(i);
+            if (!(v instanceof TextView)) continue;
+            TextView b = (TextView) v;
+            b.setBackground(new TopBarStyle.Button(style, art));
+            b.setTextColor(ink);
+            if (b.getCompoundDrawableTintList() != null) b.setCompoundDrawableTintList(ink);
+            if (style == DockStyle.PILL && b.getLayoutParams() instanceof ViewGroup.MarginLayoutParams) {
+                ViewGroup.MarginLayoutParams mlp = (ViewGroup.MarginLayoutParams) b.getLayoutParams();
+                mlp.setMarginStart(0);
+                b.setLayoutParams(mlp);
+            }
+            if (style == DockStyle.PAPER) b.setStateListAnimator(TopBarStyle.stickerLift(shown, u, animations && !reducedMotion));
+            if (style == DockStyle.WOOD && b.getLayoutParams() instanceof ViewGroup.MarginLayoutParams) {
+                // the knobs' focus ring needs a little more room between them
+                ViewGroup.MarginLayoutParams mlp = (ViewGroup.MarginLayoutParams) b.getLayoutParams();
+                mlp.setMarginStart(Math.round(14 * density));
+                b.setLayoutParams(mlp);
+            }
+            if (b.getVisibility() == View.VISIBLE) shown++;
+        }
+        if (wifiPlainTint != null) wifiPlainTint = btnWifi.getCompoundDrawableTintList();
+    }
+
+    /** header_autohide: the clock and the buttons fade away while browsing the grid. */
+    private void hideHeader(boolean hide) {
+        if (hide == headerHidden) return;
+        headerHidden = hide;
+        for (View v : new View[]{clockBlock, stats, findViewById(R.id.topButtons)}) {
+            if (v == null) continue;
+            v.animate().cancel();
+            v.animate().alpha(hide ? 0f : 1f).setDuration(animations ? 260 : 0).start();
+        }
+    }
+
+    /** shelf_recents: a row of the apps Home opened last, under the shelf's name. */
+    private void setUpRecents() {
+        recentsRow = new LinearLayout(this);
+        recentsRow.setOrientation(LinearLayout.HORIZONTAL);
+        recentsRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView label = new TextView(this);
+        label.setText("Recent");
+        label.setTextColor(0xB3FFFFFF);
+        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        label.setPadding(0, 0, Math.round(10 * density), 0);
+        recentsRow.addView(label);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = Math.round(10 * density);
+        ((ViewGroup) hero).addView(recentsRow, lp);
+        fillRecents();
+    }
+
+    private void fillRecents() {
+        while (recentsRow.getChildCount() > 1) recentsRow.removeViewAt(1);
+        int size = Math.round(34 * density);
+        for (String pkg : LastOpened.recent(this, 5)) {
+            Drawable icon = recentIcons.get(pkg);
+            if (icon == null) {
+                try {
+                    icon = getPackageManager().getApplicationIcon(pkg);
+                } catch (android.content.pm.PackageManager.NameNotFoundException e) {
+                    continue;
+                }
+                recentIcons.put(pkg, icon);
+            }
+            ImageView v = new ImageView(this);
+            v.setImageDrawable(icon);
+            v.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(size, size);
+            lp.setMarginEnd(Math.round(10 * density));
+            recentsRow.addView(v, lp);
+        }
+        recentsRow.setVisibility(recentsRow.getChildCount() > 1 ? View.VISIBLE : View.GONE);
+    }
+
+    /** shelf_slideshow: after 20 s without a key on the dock, the shelf cycles the dock apps every 6 s. */
+    private void startShelfShow() {
+        shelfShowIndex = -1;
+        shelfShow = new Runnable() {
+            @Override public void run() {
+                long idle = android.os.SystemClock.uptimeMillis() - lastKeyAt;
+                boolean onDock = lastFocused >= 0 && lastFocused < COLUMNS && glassShown;
+                if (resumed && onDock && idle > 20_000) {
+                    int count = Math.min(COLUMNS, adapter.getItemCount());
+                    shelfShowIndex = (Math.max(shelfShowIndex, lastFocused) + 1) % Math.max(1, count);
+                    String label = adapter.labelAt(shelfShowIndex);
+                    if (label != null) {
+                        fillHero(shelfShowIndex, label);
+                        if (heroArtAlpha > 0f) showHeroArt(shelfShowIndex);
+                    }
+                    hero.postDelayed(this, 6000);
+                } else {
+                    hero.postDelayed(this, 4000);
+                }
+            }
+        };
+        hero.postDelayed(shelfShow, 4000);
+    }
+
+    private void endShelfShow() {
+        if (shelfShowIndex < 0) return;
+        shelfShowIndex = -1;
+        if (lastFocused >= 0 && lastFocused < adapter.getItemCount()) {
+            String label = adapter.labelAt(lastFocused);
+            if (label != null) {
+                fillHero(lastFocused, label);
+                if (heroArtAlpha > 0f) showHeroArt(lastFocused);
+            }
+        }
+    }
+
+    /**
+     * frosted_dock: the dock band draws the wallpaper's blurred copy inside itself (DockDecoration), lined up with the
+     * picture. The grid redraws it on its own frames; the living wallpaper's slow drift is followed once a second.
+     */
+    private void setUpFrost(DockDecoration deco) {
+        final int tint = Math.round(fx.level(Effects.I_FROST_DOCK, 0x10, 0x1C, 0x28)) << 24;
+        final View image = wallpaperPlayer.imageView();
+        Runnable place = () -> {
+            Rect g = new Rect(0, 0, grid.getWidth(), grid.getHeight());
+            Rect w = new Rect(0, 0, image.getWidth(), image.getHeight());
+            toRoot(grid, g);
+            toRoot(image, w);
+            deco.gridX = g.left - w.left;
+            deco.gridY = g.top - w.top;
+        };
+        grid.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> place.run());
+        wallpaperPlayer.setFrostSink(b -> {
+            place.run();
+            deco.setFrost(b, image, tint);
+            grid.invalidate();
+        });
+        final long[] lastSync = {0};
+        wallpaperPlayer.onMoved = () -> {
+            long now = android.os.SystemClock.uptimeMillis();
+            if (now - lastSync[0] < 1000) return;
+            lastSync[0] = now;
+            grid.invalidateItemDecorations();
+        };
+    }
+
+    /** control_center: the Settings button's frosted side panel. */
+    private void showControlCenter() {
+        ControlCenter.show(this,
+                new ControlCenter.Item("Wi-Fi", "Network and internet", this::openNetworkPill),
+                new ControlCenter.Item("Inputs", "HDMI and sources", this::showInputs),
+                new ControlCenter.Item("Settings", "The TV's settings", () -> open(systemIntent(Settings.ACTION_SETTINGS))),
+                new ControlCenter.Item("Launcher settings", "Home, theme, wallpaper, effects", () -> startActivityForResult(
+                        new Intent(this, AppearanceActivity.class), LAUNCHER_SETTINGS_REQUEST)));
+    }
+
+    /** edit_jiggle: every tile wiggles a degree or two, each a little out of step, while reordering. */
+    private void startJiggle() {
+        if (jiggle != null) return;
+        jiggle = new Runnable() {
+            @Override public void run() {
+                double t = android.os.SystemClock.uptimeMillis() / 1000.0;
+                for (int i = 0; i < grid.getChildCount(); i++) {
+                    View c = grid.getChildAt(i).findViewById(R.id.card);
+                    if (c != null) c.setRotation((float) (1.6 * Math.sin(t * 2 * Math.PI * 2.6 + i * 1.7)));
+                }
+                grid.postDelayed(this, 50);
+            }
+        };
+        grid.post(jiggle);
+    }
+
+    private void stopJiggle() {
+        if (jiggle == null) return;
+        grid.removeCallbacks(jiggle);
+        jiggle = null;
+        for (int i = 0; i < grid.getChildCount(); i++) {
+            View c = grid.getChildAt(i).findViewById(R.id.card);
+            if (c != null) c.setRotation(0f);
+        }
+    }
+
+    /** focus_anchor: scrolls so the focused grid row sits where the first row sits with the grid unscrolled. */
+    private void anchor(int position, View card) {
+        View item = (View) card.getParent();
+        if (item == null) return;
+        // After the grid's own focus scroll has started: measure then, and replace it with the anchored one.
+        grid.post(() -> {
+            int scroll = grid.computeVerticalScrollOffset();
+            if (position / COLUMNS == 1 && anchorTop < 0) anchorTop = item.getTop() + scroll;
+            if (anchorTop < 0) return;
+            // Where the focused row must end: where the first grid row sits with the grid unscrolled.
+            int dy = position / COLUMNS == 1 ? -scroll : item.getTop() - (anchorTop - scroll) - scroll;
+            if (Math.abs(dy) > 2 * density) {
+                grid.stopScroll();
+                grid.smoothScrollBy(0, dy);
+            }
+        });
+    }
+
     private void hideGlass() {
+        if (hs.autoHide) hideHeader(false);   // focus went to the top bar: the header must be there
+        if (fx.depth && depthFocus >= 0) {
+            depthFocus = -1;
+            applyDepth();
+        }
         if (!glassShown) return;
         glassShown = false;
+        breathe(false);
         glass.animate().cancel();
         if (animations && !reducedMotion) glass.animate().alpha(0f).setDuration(160).start();
         else glass.setAlpha(0f);
@@ -2787,7 +3790,11 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             else res = R.string.good_night;
         }
         String festiveGreeting = festive ? festival.greetingText(getResources()) : "";
-        if (!festiveGreeting.isEmpty()) {
+        String custom = hs.greetingFor(hour);
+        if (festiveGreeting.isEmpty() && !custom.isEmpty()) {
+            greeting.setText(custom);
+            greeting.setTextColor(greetingColor);
+        } else if (!festiveGreeting.isEmpty()) {
             greeting.setText(festiveGreeting);
             greeting.setTextColor(liftTowardsWhite(festival.accentColor(), 0.25f));
         } else {
@@ -3719,7 +4726,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         addInputRow(rows, popup, R.drawable.ic_swap_vert, getString(R.string.reorder), -1, this::toggleReorder);
         if (launcherSettingsButton) {
             addInputRow(rows, popup, R.drawable.ic_home_settings_pill, getString(R.string.launcher_settings), -1,
-                    () -> startActivityForResult(new Intent(this, LauncherSettingsActivity.class), LAUNCHER_SETTINGS_REQUEST));
+                    () -> startActivityForResult(new Intent(this, AppearanceActivity.class), LAUNCHER_SETTINGS_REQUEST));
         } else {
             addInputRow(rows, popup, R.drawable.ic_settings, getString(R.string.settings), -1,
                     () -> open(systemIntent(Settings.ACTION_SETTINGS)));
@@ -3737,7 +4744,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         LinearLayout rows = panel.findViewById(R.id.rows);
         PopupWindow popup = glassPopup(panel, (int) (200 * density));
         if (!launcherSettingsButton) addSettingsMenuRow(rows, popup, R.string.launcher_settings, () -> startActivityForResult(
-                new Intent(this, LauncherSettingsActivity.class), LAUNCHER_SETTINGS_REQUEST));
+                new Intent(this, AppearanceActivity.class), LAUNCHER_SETTINGS_REQUEST));
         // Firmware that ships its own settings app next to the AOSP one (Xiaomi China is one): the
         // vendor app holds pages the AOSP settings has no row for, such as Account & Security with
         // the ADB switch. Offered here only while one of them is installed.

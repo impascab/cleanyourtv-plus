@@ -46,4 +46,27 @@ public class WallpaperCaptionsTest {
     public void missingFolderHasNoNames() {
         assertTrue(WallpaperCaptions.read(null).isEmpty());
     }
+
+    @Test
+    public void tidiesFileNames() {
+        org.junit.Assert.assertEquals("Moon lake", WallpaperCaptions.tidy("03-moon-lake.jpg"));
+        org.junit.Assert.assertEquals("Lake Louise", WallpaperCaptions.tidy("Lake_Louise.jpeg"));
+        org.junit.Assert.assertEquals("Photo 1", WallpaperCaptions.tidy("mine-001.jpg"));
+    }
+
+    @Test
+    public void nameModeUsesNamesFile() throws Exception {
+        java.io.File dir = java.nio.file.Files.createTempDirectory("caps").toFile();
+        java.io.File pic = new java.io.File(dir, "mine-001.jpg");
+        java.nio.file.Files.write(pic.toPath(), new byte[]{1});
+        java.nio.file.Files.write(new java.io.File(dir, "names.txt").toPath(),
+                "mine-001.jpg\tSunset at Banff\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        java.nio.file.Files.write(new java.io.File(dir, "captions.txt").toPath(),
+                "mine-001.jpg\tBy someone\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        java.util.List<java.io.File> pics = java.util.Collections.singletonList(pic);
+        org.junit.Assert.assertEquals("Sunset at Banff",
+                WallpaperCaptions.forPictures(pics, WallpaperCaptions.TEXT_NAME).get("mine-001.jpg"));
+        org.junit.Assert.assertEquals("By someone",
+                WallpaperCaptions.forPictures(pics, WallpaperCaptions.TEXT_CAPTION).get("mine-001.jpg"));
+    }
 }

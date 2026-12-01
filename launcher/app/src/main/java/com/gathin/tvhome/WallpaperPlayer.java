@@ -33,6 +33,33 @@ import java.util.concurrent.Executors;
 final class WallpaperPlayer {
     private final FrameLayout root;
     private final ImageView image;
+    /** living_wallpaper: the outgoing picture, held over the new one while it fades out; null when the effect is off. */
+    private final ImageView fade;
+    /**
+     * living_wallpaper: the slow drift and zoom, a view transform only (the bitmap is never redrawn). It moves well
+     * under a pixel per frame, so it steps 5 times a second instead of asking for 60 frames: a full-screen frame is
+     * what costs on a TV GPU, and at 60 fps Home sat at about a fifth of the CPU doing nothing.
+     */
+    private Runnable drift;
+    private boolean drifting;
+    /** frosted_dock: a blurred copy of each picture, made while decoding it; handed to whoever shows the frost. */
+    private boolean frost;
+    private int frostDiv = 8;
+    private final java.util.Map<Bitmap, Bitmap> frosts = java.util.Collections.synchronizedMap(new java.util.IdentityHashMap<>());
+    private Bitmap lastFrost;
+    private java.util.function.Consumer<Bitmap> frostSink;
+    /** Called after every change of the picture's zoom or pan, so the frost can follow it. */
+    Runnable onMoved;
+    /** wallpaper_depth: the picture moves slightly against the grid's scroll, by this many px. */
+    private boolean depth;
+    private float depthY;
+    /** About 20 steps a second: smooth for a pan of a few pixels a second, a third of a 60 fps animator's frames. */
+    private static final long DRIFT_STEP_MS = 50;
+    private Effects fx = Effects.NONE;
+    /** The current picture's move: when it started, zooming in or out, and which way it pans. */
+    private long driftStart;
+    private boolean zoomIn;
+    private float panX, panY;
     private final int backgroundColor;
     private final List<File> files;
     private final long interval;
@@ -90,13 +117,76 @@ final class WallpaperPlayer {
         image = new ImageView(context);
         image.setScaleType(ImageView.ScaleType.CENTER_CROP);
         image.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        Effects effects = config.effects.gated(config.animations, config.reducedMotion);
+        boolean living = effects.living;
+        if (living) fx = effects;
+        frost = effects.has(Effects.I_FROST_DOCK);
+        frostDiv = Math.round(effects.level(Effects.I_FROST_DOCK, 6f, 8f, 11f));
+        depth = effects.has(Effects.I_WALL_DEPTH);
+        if (living) {
+            fade = new ImageView(context);
+            fade.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            fade.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            fade.setVisibility(View.GONE);
+        } else {
+            fade = null;
+        }
         names = config.wallpaperCaptions && config.wallpaperEnabled && !files.isEmpty()
-                ? WallpaperCaptions.read(files.get(0).getParentFile()) : Collections.emptyMap();
-        caption = names.isEmpty() ? null : makeCaption(context, root);
+                ? WallpaperCaptions.forPictures(files, config.wallpaperCaptionText) : Collections.emptyMap();
+        caption = names.isEmpty() ? null : makeCaption(context, root, config.wallpaperCaptionPos);
         if (config.wallpaperEnabled && !files.isEmpty()) {
             root.addView(image, 0, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            if (fade != null) {
+                root.addView(fade, 1, new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                newMove();
+                drift = new Runnable() {
+                    @Override public void run() {
+                        if (!drifting) return;
+                        // Out one way over the strength's duration and back, eased at both ends.
+                        long oneWay = fx.livingOneWayMs();
+                        float p = ((android.os.SystemClock.uptimeMillis() - driftStart) % (2 * oneWay)) / (float) oneWay;
+                        float t = p < 1f ? p : 2f - p;
+                        t = t * t * (3f - 2f * t);
+                        float z = zoomIn ? t : 1f - t;
+                        float s = fx.livingZoomMin() + (fx.livingZoomMax() - fx.livingZoomMin()) * z;
+                        image.setScaleX(s);
+                        image.setScaleY(s);
+                        // The pan follows the zoom and never passes the zoom's spare edge, so no border shows.
+                        float pan = fx.livingPan() * (2f * z - 1f);
+                        image.setTranslationX(Effects.clampPan(panX * pan, s) * width);
+                        image.setTranslationY(Effects.clampPan(panY * pan + depthY / height, s) * height);
+                        if (onMoved != null) onMoved.run();
+                        image.postDelayed(this, DRIFT_STEP_MS);
+                    }
+                };
+            }
+            if (depth && fade == null) {
+                image.setScaleX(1.06f);
+                image.setScaleY(1.06f);
+            }
             showFirst();
+        }
+    }
+
+    /** frosted_dock: who shows the blurred copies; gets the current one at once. */
+    void setFrostSink(java.util.function.Consumer<Bitmap> sink) {
+        frostSink = sink;
+        if (sink != null && lastFrost != null) sink.accept(lastFrost);
+    }
+
+    ImageView imageView() {
+        return image;
+    }
+
+    /** wallpaper_depth: moves the picture by px against the grid's scroll, never past its zoomed edge. */
+    void setDepthOffset(float px) {
+        if (!depth || px == depthY) return;
+        depthY = px;
+        if (!drifting) {
+            image.setTranslationY(Effects.clampPan(depthY / height, image.getScaleY()) * height);
+            if (onMoved != null) onMoved.run();
         }
     }
 
@@ -133,15 +223,32 @@ final class WallpaperPlayer {
     void start() {
         active = true;
         update();
+        if (drift != null && current != null && !drifting) {
+            drifting = true;
+            image.post(drift);
+        }
     }
 
     void stop() {
         active = false;
+        if (drift != null) {   // nothing moves while Home is hidden
+            drifting = false;
+            image.removeCallbacks(drift);
+        }
     }
 
     /** Drops the wallpaper texture when Home is hidden and Android asks the process to free memory. */
     void releaseForMemoryPressure() {
         if (current == null) return;
+        if (drift != null) {
+            drifting = false;
+            image.removeCallbacks(drift);
+        }
+        if (fade != null) {
+            fade.animate().cancel();
+            fade.setImageDrawable(null);
+            fade.setVisibility(View.GONE);
+        }
         image.setImageDrawable(null);
         // The renderer may still have a queued frame that references this hardware bitmap. Drop our references and
         // let Android reclaim its native buffer after rendering releases it instead of recycling it mid-frame.
@@ -210,7 +317,7 @@ final class WallpaperPlayer {
      * below the buttons' row rather than flush against it; the offset is fixed, so a taller top bar (font scale,
      * an extra date line) eats into that gap — and it has to stay clear of the clock block and of the tiles.
      */
-    private static TextView makeCaption(Context context, FrameLayout root) {
+    private static TextView makeCaption(Context context, FrameLayout root, int position) {
         float dp = context.getResources().getDisplayMetrics().density;
         TextView text = new TextView(context);
         text.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
@@ -231,10 +338,19 @@ final class WallpaperPlayer {
         } catch (Exception ignored) {
             // the system font is fine
         }
+        // wallpaper_caption_pos: under the top-right buttons (0), or a bottom corner or the bottom centre.
+        int gravity = position == 1 ? Gravity.BOTTOM | Gravity.END : position == 2 ? Gravity.BOTTOM | Gravity.START
+                : position == 3 ? Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL : Gravity.TOP | Gravity.END;
         FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.END);
-        params.topMargin = Math.round(137 * dp) - pad;
-        params.setMarginEnd(Math.round(62 * dp) - pad);
+                ViewGroup.LayoutParams.WRAP_CONTENT, gravity);
+        if (position == 0) {
+            params.topMargin = Math.round(137 * dp) - pad;
+            params.setMarginEnd(Math.round(62 * dp) - pad);
+        } else {
+            params.bottomMargin = Math.round(28 * dp) - pad;
+            params.setMarginStart(Math.round(62 * dp) - pad);
+            params.setMarginEnd(Math.round(62 * dp) - pad);
+        }
         // In a holder of its own, so scrolling can fade it (scrolledAway) without fighting the picture-change fade.
         FrameLayout holder = new FrameLayout(context);
         holder.addView(text, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -285,12 +401,45 @@ final class WallpaperPlayer {
 
     /** Puts a picture on screen and releases the previous one after a frame has drawn the new one. */
     private void show(Bitmap bitmap) {
+        Bitmap blurred = frosts.remove(bitmap);
+        if (blurred != null) {
+            lastFrost = blurred;
+            if (frostSink != null) frostSink.accept(blurred);
+        }
         Bitmap old = current;
         current = bitmap;
         // The wallpaper covers the whole root; avoid drawing the fallback colour under it.
         root.setBackground(null);
+        if (fade != null && old != null && old != bitmap && !old.isRecycled()) {
+            // living_wallpaper: the old picture stays on top, where it was, and fades out over the new one.
+            fade.animate().cancel();
+            fade.setImageBitmap(old);
+            fade.setScaleX(image.getScaleX());
+            fade.setScaleY(image.getScaleY());
+            fade.setTranslationX(image.getTranslationX());
+            fade.setTranslationY(image.getTranslationY());
+            fade.setAlpha(1f);
+            fade.setVisibility(View.VISIBLE);
+            image.setImageBitmap(bitmap);
+            newMove();
+            fade.animate().alpha(0f).setDuration(1500).withEndAction(() -> {
+                fade.setImageDrawable(null);
+                fade.setVisibility(View.GONE);
+                old.recycle();
+            }).start();
+            return;
+        }
         image.setImageBitmap(bitmap);
         if (old != null && old != bitmap) image.postDelayed(old::recycle, 500);
+    }
+
+    /** living_wallpaper: each picture gets its own move, zooming in or out and panning a random way. */
+    private void newMove() {
+        driftStart = android.os.SystemClock.uptimeMillis();
+        zoomIn = random.nextBoolean();
+        double angle = random.nextDouble() * 2 * Math.PI;
+        panX = (float) Math.cos(angle);
+        panY = (float) Math.sin(angle) * 0.6f;
     }
 
     private Bitmap decode(File file) {
@@ -319,9 +468,12 @@ final class WallpaperPlayer {
             Bitmap decoded = BitmapFactory.decodeFile(file.getPath(), options);
             if (decoded == null) return null;
             if (dimColor != 0) new Canvas(decoded).drawColor(dimColor);
+            Bitmap blurred = frost ? FrostBlur.blurred(decoded, frostDiv, 2) : null;
             // One copy in GPU memory instead of a software bitmap plus its texture; the decode stays off the UI
             // thread for rotations, and Home's return no longer uploads 4-8 MB to the GPU.
             Bitmap gpu = decoded.copy(Bitmap.Config.HARDWARE, false);
+            Bitmap result = gpu != null ? gpu : decoded;
+            if (blurred != null) frosts.put(result, blurred);
             if (gpu == null) return decoded;
             decoded.recycle();
             return gpu;

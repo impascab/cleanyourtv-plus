@@ -42,6 +42,8 @@ final class WallpaperRotation {
 
     /** The on-TV choice (Launcher settings, Wallpaper) that turns the wallpaper off. */
     static final String CHOICE_NONE = "none";
+    /** "Your pictures": the set picked on the TV with the Photos app, copied into the launcher's own folder. */
+    static final String CHOICE_MINE = "mine";
 
     /**
      * What an on-TV wallpaper choice puts on Home in place of the theme's rotation: null when the theme decides

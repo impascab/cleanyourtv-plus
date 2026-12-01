@@ -1,0 +1,6 @@
+Textures (res/drawable-nodpi/*.jpg)
+
+wood_grain.jpg
+  "Wood 099" from ambientCG (https://ambientcg.com/a/Wood099), the 1K colour map scaled down to 256 x 128.
+  Released under CC0 1.0 Universal (https://creativecommons.org/publicdomain/zero/1.0/). Used by the
+  Wooden shelf dock, top bar and tile styles (dock_style, top_bar_style, tile_style "wood").

@@ -48,7 +48,7 @@
          after the TV starts it opens that app instead. Once per boot, like boot_to_live_tv (which wins when
          both are set); Home after that stays Home, and an app that is gone or disabled leaves Home on screen.
          Off by default; a theme can set "open_on_start_choice": true. -->
-    <bool name="open_on_start_choice">false</bool>
+    <bool name="open_on_start_choice">true</bool>
     <!-- With open_on_start_choice: the picked app also opens each time the screen comes back on, for sets whose
          remote powers them into a light sleep with no boot. It opens over whatever was in front, an HDMI input
          included. Off by default; a theme can set "open_on_start_on_wake": true. -->
@@ -426,6 +426,17 @@
     <!-- Basic motion is on; advanced effects are opt-in in the launcher's own Settings screen. -->
     <bool name="animations">true</bool>
     <bool name="advanced_effects">false</bool>
+    <!-- Optional motion effects (Effects.java), each off by default; a theme's config.json or Launcher settings turns
+         them on: the focused tile tilts toward the move, a light sweeps across it, depth around the focus, a slowly
+         drifting wallpaper, a breathing focus glow. -->
+    <bool name="focus_tilt">false</bool>
+    <bool name="focus_sweep">false</bool>
+    <bool name="depth_focus">false</bool>
+    <bool name="living_wallpaper">false</bool>
+    <bool name="focus_breathe">false</bool>
+    <bool name="tvos_focus">false</bool>
+    <!-- How far the effects go: subtle, medium or strong. -->
+    <string name="effects_strength" translatable="false">strong</string>
 
     <!-- Optional Default-home tile; keep this key for existing themes and tile-ordering work.
          Off by default because the chooser is also available from launcher settings. -->
@@ -560,6 +571,8 @@
          faint outer glow), rim (the crisp rim alone, no sheen, fill or glow, for a quiet focus over a wallpaper) or
          halo (the rim with a lighter outer glow). Can also be set with "glass_style": "rim" in a theme's config.json. -->
     <string name="glass_style" translatable="false">glass</string>
+    <!-- focus_color: fixed focus glow colour, #RRGGBB; empty changes nothing. -->
+    <string name="focus_color" translatable="false"></string>
 
     <!-- Tiles drawn from the app's icon and name instead of its banner (for banners that crop badly). -->
     <string-array name="icon_tiles" translatable="false">

@@ -30,8 +30,8 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 import manage  # noqa: E402
 
-# The two keys the Keys table gives the `#RRGGBB` cell.
-COLOUR_KEYS = {"background_color", "accent_color"}
+# The keys the Keys table gives the `#RRGGBB` cell (focus_color: this personal build).
+COLOUR_KEYS = {"background_color", "accent_color", "focus_color"}
 CONFIG_JAVA = ROOT / "launcher/app/src/main/java/com/gathin/tvhome/Config.java"
 FESTIVAL_JAVA = ROOT / "launcher/app/src/main/java/com/gathin/tvhome/Festival.java"
 
@@ -137,6 +137,12 @@ class ColourValueTest(unittest.TestCase):
                     self.assertIn(key, refusal)
                     self.assertEqual(self.config.read_bytes(), original)
                     self.push.assert_not_called()
+
+    def test_focus_color_is_held_to_six_hex_digits_like_accent_color(self):
+        self.assertIsNone(self.set_key("focus_color", "#FF00AA"))
+        self.assertEqual("#FF00AA", self.written()["focus_color"])
+        self.assertIn("each app's own colour", self.set_key("focus_color", "magenta"))
+        self.assertIn("each app's own colour", self.set_key("focus_color", "#FF00FF00"))
 
     def test_another_string_key_is_not_held_to_a_colour(self):
         # greeting_name's row is `string`, read by Config.string(): "#12345" is the text it is.

@@ -56,17 +56,42 @@
     <string name="wallpaper_label">Wallpaper</string>
     <string name="wallpaper_state">Wallpaper: %1$s</string>
     <string name="wallpaper_none">None</string>
+    <string name="theme_label" translatable="false">Theme</string>
+    <string name="theme_state" translatable="false">Theme: %1$s</string>
+    <string name="theme_base" translatable="false">Your TV theme</string>
+    <string name="theme_applied" translatable="false">Theme: %1$s (your remote and dock settings are kept)</string>
+    <string name="theme_none_installed" translatable="false">No theme packs on this TV yet: push them from the computer.</string>
+    <string name="wallpaper_mine" translatable="false">Your pictures… (choose with Photos)</string>
+    <string name="wallpaper_mine_new" translatable="false">Choose new pictures… (with Photos)</string>
+    <string name="wallpaper_mine_count" translatable="false">Your pictures (%1$d photos)</string>
+    <string name="wallpaper_mine_one" translatable="false">Your pictures (1 photo)</string>
+    <string name="wallpaper_mine_no_photos" translatable="false">Install the Photos add-on (photo-screensaver) to pick your own pictures.</string>
+    <string name="wallpaper_mine_copying" translatable="false">Preparing your pictures…</string>
+    <string name="wallpaper_mine_done" translatable="false">Wallpaper: %1$d of your pictures</string>
+    <string name="wallpaper_mine_failed" translatable="false">Those pictures could not be read.</string>
     <string name="wallpaper_applied">Wallpaper changed</string>
     <string name="wallpaper_theme_default">Theme default</string>
     <string name="animations_state">Animations: %1$s</string>
     <string name="advanced_effects">Advanced effects</string>
     <string name="advanced_effects_state">Advanced effects: %1$s</string>
+    <string name="effects_label" translatable="false">Effects</string>
+    <string name="appearance_row" translatable="false">Appearance &amp; effects  ›</string>
+    <string name="fx_tilt_state" translatable="false">Tilt: %1$s</string>
+    <string name="fx_sweep_state" translatable="false">Light sweep: %1$s</string>
+    <string name="fx_depth_state" translatable="false">Depth: %1$s</string>
+    <string name="fx_breathe_state" translatable="false">Breathing glow: %1$s</string>
+    <string name="fx_living_state" translatable="false">Living wallpaper: %1$s</string>
+    <string name="fx_tvos_state" translatable="false">tvOS focus: %1$s</string>
+    <string name="fx_strength_state" translatable="false">Strength: %1$s</string>
+    <string name="fx_strength_subtle" translatable="false">Subtle</string>
+    <string name="fx_strength_medium" translatable="false">Medium</string>
+    <string name="fx_strength_strong" translatable="false">Strong</string>
     <string name="open_on_start_label">Open on start</string>
     <string name="open_on_start_state">Open on start: %1$s</string>
     <string name="advanced_effects_warning">Adds a lifted tile, icon zoom and smooth colour transitions. May increase memory use; the actual difference depends on your TV.</string>
     <string name="follow_theme">Follow theme (reset on-TV choices)</string>
     <string name="follow_theme_hint">Uses the current theme or built-in layout and motion settings. Pushing or resetting a theme also clears your on-TV choices.</string>
-    <string name="tv_settings">TV system settings</string>
+    <string name="tv_settings">Google TV settings</string>
     <string name="quick_picture">Display</string>
     <string name="quick_network">Network</string>
     <string name="quick_apps">Apps</string>
@@ -158,4 +183,23 @@
     <string name="clock_format_system">System</string>
     <string name="clock_format_12">12-hour</string>
     <string name="clock_format_24">24-hour</string>
+    <string name="settings_group_layout" translatable="false">Layout</string>
+    <string name="settings_group_look" translatable="false">Look</string>
+    <string name="settings_group_system" translatable="false">Home &amp; system</string>
+    <string name="wallpaper_rotation_label" translatable="false">Change every (min)</string>
+    <string name="wallpaper_dim_label" translatable="false">Dimming</string>
+    <string name="wallpaper_vignette_label" translatable="false">Vignette</string>
+    <string name="vignette_light" translatable="false">Low</string>
+    <string name="vignette_medium" translatable="false">Mid</string>
+    <string name="vignette_strong" translatable="false">High</string>
+    <string name="settings_system_hint" translatable="false">Google TV settings: picture, sound, Wi-Fi, apps and remotes. Reset to theme undoes the choices made on this screen.</string>
+    <string name="restore_label" translatable="false">Restore apps…</string>
+    <string name="restore_title" translatable="false">Restore turned-off apps</string>
+    <string name="restore_unknown_ip" translatable="false">(see Settings › Network &amp; Internet)</string>
+    <string name="restore_no_list" translatable="false">(The list was not copied to this TV. It is the debloat list you used, e.g. tcl-65m8l-pro-debloat.txt.)</string>
+    <string name="restore_list_header" translatable="false">Turned off on this TV (%1$d)</string>
+    <!-- HTML (CDATA): headings in bold, a blank line between sections. %1$s is this TV's IP address. -->
+    <string name="restore_steps" translatable="false"><![CDATA[<b>What happened</b><br/>Some built-in apps on this TV were turned off (disabled), not deleted. Nothing is lost: they can be turned back on at any time.<br/><br/><b>Why it can\'t be done from here</b><br/>Android only lets a computer turn them back on, over a debugging connection (ADB). The launcher can\'t do it by itself.<br/><br/><b>What needs to be done</b><br/>1. On this TV, switch on Developer options, then USB debugging and Network debugging.<br/>2. On a computer on the same network, run the cleanyourtv restore tool with the list of apps that were turned off. The computer that cleaned this TV is best: it kept a record of how the TV was before.<br/>3. Accept the \"Allow debugging?\" message on the TV.<br/>4. When it is done, switch debugging off again.<br/><br/><b>Easiest: ask an AI assistant to do it</b><br/>Open an AI coding assistant on the computer (for example Claude Code) in your cleanyourtv folder and tell it:<br/><i>\"Use cleanyourtv\'s restore tool to turn back on the apps that were disabled on my TV at %1$s, using the same list that was used to clean it.\"</i><br/><br/><b>Or follow the guide</b><br/>The cleanyourtv user guide explains every step: github.com/Gathin23/cleanyourtv, page \"Restoring your TV\" (docs/restore.md).<br/><br/>This TV\'s address: <b>%1$s</b>]]></string>
+    <string name="theme_no_preview" translatable="false">No preview</string>
+    <string name="follow_theme_short" translatable="false">Reset to theme</string>
 </resources>

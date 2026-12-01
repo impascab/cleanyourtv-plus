@@ -71,6 +71,18 @@ rule sit on its wanted list until a screenshot arrives.
 | `clock_format` | <img src="switches/clock_format.jpg" width="320" alt="clock_format on a TV"> |
 | `glow_snap` | <img src="switches/glow_snap.jpg" width="320" alt="glow_snap on a TV: the glow in Netflix red behind the dock"> |
 | `settings_key_clear_task` | <img src="switches/settings_key_clear_task.jpg" width="320" alt="settings_key_clear_task on a TV: the TV Settings screen the gear opens"> |
+| `dock_style` | <img src="switches/dock_style.jpg" width="320" alt="dock_style wood: the wooden shelf under the dock on a TV"> |
+| `tile_style` | <img src="switches/tile_style.jpg" width="320" alt="tile_style paper: paper cards on the shelf on a TV"> |
+| `top_bar_style` | <img src="switches/top_bar_style.jpg" width="320" alt="top_bar_style pill: the clock and buttons in pill backdrops on a TV"> |
+| `tvos_focus` | <img src="switches/tvos_focus.jpg" width="320" alt="tvos_focus: the focused tile lifted with a glossy top highlight on a TV"> |
+| `focus_tilt` | <img src="switches/focus_tilt.jpg" width="320" alt="focus_tilt on a TV, just after a move on a TV"> |
+| `focus_sweep` | <img src="switches/focus_tilt.jpg" width="320" alt="focus_sweep: the light streak on the focused tile, just after a move on a TV"> |
+| `depth_focus` | <img src="switches/focus_tilt.jpg" width="320" alt="depth_focus: the other tiles stepped back on a TV"> |
+| `focus_breathe` | <img src="switches/focus_tilt.jpg" width="320" alt="focus_breathe: the breathing glow around the focused tile and the clock on a TV"> |
+| `effects_strength` | <img src="switches/focus_tilt.jpg" width="320" alt="effects_strength strong, with the motion effects on on a TV"> |
+| `wallpaper_vignette` | <img src="switches/dock_style.jpg" width="320" alt="wallpaper_vignette medium: darker corners on the wallpaper on a TV"> |
+| `living_wallpaper` | <img src="switches/dock_style.jpg" width="320" alt="living_wallpaper: the wallpaper mid-drift on a TV"> |
+| `focus_color` | <img src="switches/focus_color.jpg" width="320" alt="focus_color: the colour chooser in Appearance settings on a TV"> |
 
 `icon_tiles` is a `config.xml` key rather than a theme key, as its type cell in the Keys table says: the
 launcher reads its package list from the built-in array (`AppAdapter.java` reads

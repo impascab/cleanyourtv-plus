@@ -46,6 +46,16 @@ final class LastOpened {
         return day + ", " + DateUtils.formatDateTime(ctx, when, DateUtils.FORMAT_SHOW_TIME);
     }
 
+    /** The packages Home opened most recently, newest first, at most n. */
+    static java.util.List<String> recent(Context ctx, int n) {
+        java.util.List<java.util.Map.Entry<String, ?>> all = new java.util.ArrayList<>(prefs(ctx).getAll().entrySet());
+        all.removeIf(e -> !(e.getValue() instanceof Long));
+        all.sort((a, b) -> Long.compare((Long) b.getValue(), (Long) a.getValue()));
+        java.util.List<String> out = new java.util.ArrayList<>();
+        for (int i = 0; i < Math.min(n, all.size()); i++) out.add(all.get(i).getKey());
+        return out;
+    }
+
     private static SharedPreferences prefs(Context ctx) {
         return ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
