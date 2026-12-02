@@ -292,7 +292,12 @@ final class WallpaperPlayer {
             root.post(() -> {
                 loading = false;
                 if (closed || !active) {
-                    if (bitmap != null) bitmap.recycle();
+                    if (bitmap != null) {
+                        // its blurred copy (frosted_dock) goes with it, never shown
+                        Bitmap blurred = frosts.remove(bitmap);
+                        if (blurred != null) blurred.recycle();
+                        bitmap.recycle();
+                    }
                     return;
                 }
                 if (bitmap == null) {
@@ -422,10 +427,19 @@ final class WallpaperPlayer {
             fade.setVisibility(View.VISIBLE);
             image.setImageBitmap(bitmap);
             newMove();
-            fade.animate().alpha(0f).setDuration(1500).withEndAction(() -> {
-                fade.setImageDrawable(null);
-                fade.setVisibility(View.GONE);
-                old.recycle();
+            // Released when the fade ends, and also when the next picture cuts it short (cancel runs no end action).
+            fade.animate().alpha(0f).setDuration(1500).setListener(new android.animation.AnimatorListenerAdapter() {
+                private boolean released;
+                private void release() {
+                    if (released) return;
+                    released = true;
+                    fade.animate().setListener(null);
+                    fade.setImageDrawable(null);
+                    fade.setVisibility(View.GONE);
+                    old.recycle();
+                }
+                @Override public void onAnimationEnd(android.animation.Animator a) { release(); }
+                @Override public void onAnimationCancel(android.animation.Animator a) { release(); }
             }).start();
             return;
         }

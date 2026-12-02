@@ -366,7 +366,7 @@ public final class AppearanceActivity extends Activity {
 
     /**
      * dock_style, top_bar_style or tile_style (DockStyle), picked from a list. The default (today's dock, "Match
-     * dock") removes the key, so leaving a style puts back exactly what was there before.
+     * dock") is stored as well ("band", "match"), so it also beats a theme's own style.
      */
     private final class StylePick extends Row {
         final String key;
@@ -413,7 +413,8 @@ public final class AppearanceActivity extends Activity {
         }
         String shown() {
             String cur = current();
-            if (cur.isEmpty() && theme != null && !theme.optString("focus_color", "").isEmpty()) cur = theme.optString("focus_color");
+            // the glow falls back to a focus_color colour ("white" there is plain glass: the glow keeps the app's)
+            if (cur.isEmpty() && theme != null && Festival.parseColor(theme.optString("focus_color", "")) != 0) cur = theme.optString("focus_color");
             return cur;
         }
         @Override String value() { String cur = shown(); return ColourPicker.label(cur.isEmpty() ? "app" : cur); }
@@ -427,19 +428,27 @@ public final class AppearanceActivity extends Activity {
 
     /** A #RRGGBB theme key chosen in the colour picker; empty means the default named in fallback. */
     private final class ColourKey extends Row {
-        final String key, fallback;
+        final String key;
+        /** The default's name, worked out each time (it can depend on other lines). */
+        final java.util.function.Supplier<String> fallback;
         TextView value;
-        ColourKey(String label, String sub, String key, String fallback) { super(label, sub); this.key = key; this.fallback = fallback; }
+        ColourKey(String label, String sub, String key, String fallback) { this(label, sub, key, () -> fallback); }
+        ColourKey(String label, String sub, String key, java.util.function.Supplier<String> fallback) {
+            super(label, sub);
+            this.key = key;
+            this.fallback = fallback;
+        }
         String current() { return theme == null ? "" : theme.optString(key, ""); }
         @Override void build(LinearLayout c) {
             value = pill(c);
             value.setOnClickListener(v -> ColourPicker.show(AppearanceActivity.this, label, current(), picked -> {
-                // App colour means "the default" here; white and colours are stored as #RRGGBB.
-                Appearance.put(this_(), key, "app".equals(picked) ? null : "white".equals(picked) ? "#FFFFFF" : picked);
+                // App colour means "the default" here, stored as "" so it also beats a theme's own colour; white and
+                // colours are stored as #RRGGBB.
+                Appearance.put(this_(), key, "app".equals(picked) ? "" : "white".equals(picked) ? "#FFFFFF" : picked);
                 reload();
             }));
         }
-        @Override String value() { String cur = current(); return cur.isEmpty() ? fallback : ColourPicker.label(cur); }
+        @Override String value() { String cur = current(); return cur.isEmpty() ? fallback.get() : ColourPicker.label(cur); }
         @Override void refresh() {
             String cur = current();
             int col = Festival.parseColor(cur);
@@ -467,7 +476,8 @@ public final class AppearanceActivity extends Activity {
             value.setOnClickListener(v -> ColourPicker.show(AppearanceActivity.this, "Focus ring colour", current(), picked -> {
                 boolean app = "app".equals(picked), white = "white".equals(picked);
                 Appearance.put(this_(), "app_glow", app);
-                Appearance.put(this_(), "focus_color", app || white ? "" : picked);   // "" also beats a theme's own
+                // "" and "white" also beat a theme's own; "white" (plain glass) also whitens tile_style rings
+                Appearance.put(this_(), "focus_color", app ? "" : white ? "white" : picked);
                 reload();
             }));
         }
@@ -582,11 +592,14 @@ public final class AppearanceActivity extends Activity {
         return WallpaperRotation.CHOICE_MINE.equals(choices.getString(Config.WALLPAPER_CHOICE_KEY, null));
     }
 
-    /** The pictures the tags are for: your pictures, or the folder the theme's wallpaper comes from. */
+    /**
+     * The pictures the tags are for: your pictures, or the theme's wallpapers/ collection. Never the theme folder
+     * itself: with only wallpaper.jpg that held every image there (screenshot, previews).
+     */
     private List<java.io.File> taggable() {
         if (showingMine()) return WallpaperRotation.images(Config.myWallpapers(this));
-        if (config.wallpapers.isEmpty()) return new ArrayList<>();
-        return WallpaperRotation.images(config.wallpapers.get(0).getParentFile());
+        java.io.File dir = ThemePacks.activeDir(this);
+        return dir == null ? new ArrayList<>() : WallpaperRotation.images(new java.io.File(dir, "wallpapers"));
     }
 
     /** The current tags: picture name to mood (morning, evening or night). */
@@ -835,7 +848,8 @@ public final class AppearanceActivity extends Activity {
                 };
                 new android.app.AlertDialog.Builder(AppearanceActivity.this).setTitle(label)
                         .setSingleChoiceItems(fonts, index() + 1, (d, which) -> {
-                            Appearance.put(this_(), key, which == 0 ? null : HeaderStyle.FONTS[which - 1]);
+                            // "default" (no font of FONTS: the launcher's own) is stored too, to beat a theme's font
+                            Appearance.put(this_(), key, which == 0 ? "default" : HeaderStyle.FONTS[which - 1]);
                             d.dismiss();
                             reload();
                         }).show();
@@ -866,7 +880,8 @@ public final class AppearanceActivity extends Activity {
                 new android.app.AlertDialog.Builder(AppearanceActivity.this).setTitle(label).setView(edit)
                         .setPositiveButton(android.R.string.ok, (d, w) -> {
                             String t = edit.getText().toString().trim();
-                            Appearance.put(this_(), key, t.isEmpty() ? null : t);
+                            // "" (the launcher's own greeting) is stored too, so it also beats a theme's text
+                            Appearance.put(this_(), key, t);
                             reload();
                         })
                         .setNegativeButton(android.R.string.cancel, null).show();
@@ -932,7 +947,11 @@ public final class AppearanceActivity extends Activity {
         showSection(0);
         reload();
         restorePlace();
+        justCreated = true;
     }
+
+    /** Set by onCreate, whose reload() is fresh: the onResume right after it skips its own (one Config.load less). */
+    private boolean justCreated;
 
     /** The list area: a vertical stack that holds one page's list at a time. */
     private static final class FrameLayoutHolder extends LinearLayout {
@@ -1362,6 +1381,10 @@ public final class AppearanceActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        if (justCreated) {
+            justCreated = false;
+            return;
+        }
         if (!rows.isEmpty()) reload();   // back from a theme, wallpaper or open-on-start dialog
     }
 
@@ -1403,6 +1426,7 @@ public final class AppearanceActivity extends Activity {
     private void buildSections() {
         // Animations is the master switch for every motion effect: those lines grey out while it is off.
         PrefToggle animations = new PrefToggle("Animations", "All motion", "animations", () -> config.animations);
+        animations.why = "Needs Animations on (Motion)";
         // Conditions several lines share (Effects.gated, the wallpaper, the one-gear header, the glow colour).
         Need motion = new Need("Needs Animations on and Reduced motion off (Motion)",
                 () -> config.animations && !config.reducedMotion);
@@ -1419,13 +1443,18 @@ public final class AppearanceActivity extends Activity {
         Toggle cinematic = new Toggle("App colour backdrop", "The app you're on tints the top of the screen", "cinematic_home", false, false);
         cinematic.help = "App colour backdrop: the colour of the app you're on washes over the top of the wallpaper. "
                 + "With Dock title on (Dock) it also shows the app's big name and when you last opened it.";
+        cinematic.why = "Needs App colour backdrop on (Backdrop)";
         Need notCinematic = new Need("Not used with App colour backdrop (Backdrop)", () -> !cinematic.on());
         Toggle dockTitle = new Toggle("Dock title", "Big name above the dock", "dock_title", true, false);
+        dockTitle.why = "Needs Dock title on (Dock)";
         Need titleShown = new Need("Needs Dock title on (Dock)", dockTitle::on);
         // The look styles (DockStyle): the dock band's own options only draw with the standard dock, and a top bar
         // style draws its own backdrop behind the clock.
+        Toggle band = new Toggle("Dock band", "Panel behind the top row", "dock_band", true, false);
+        band.why = "Needs Dock band on (Dock)";
+        // the pill bar is drawn in the dock band's place: with the band off there is no bar, and the dots show
         Need notPillBar = new Need("The Pill bar shows the app's name instead (Dock)",
-                () -> DockStyle.read(theme).dock != DockStyle.PILL);
+                () -> DockStyle.read(theme).dock != DockStyle.PILL || !band.on());
         // 1. Home grid
         section("Home grid", SectionIcon.GRID,
                 "Layout",
@@ -1444,7 +1473,7 @@ public final class AppearanceActivity extends Activity {
                 alwaysNames,
                 new Cycle("App name size", "Names under the tiles", "name_size", new String[]{"Small", "Standard", "Large", "Extra large"}, HeaderStyle.TEXT_SIZES, 1)
                         .needs(new Need("No names in a single row: needs Always show names on", () -> alwaysNames.on() || !singleRow.on())),
-                new Cycle("Text font", "Tile names and titles", Effects.TYPOGRAPHY, new String[]{"Classic", "Inter"},
+                new Cycle("Text font", "All of Home's text: names, clock, date, buttons, Control Center", Effects.TYPOGRAPHY, new String[]{"Classic", "Inter"},
                         new Object[]{"classic", "inter"}, 0),
                 "Organise",
                 new Toggle("Steady scrolling", "The row you're on stays put; apps slide under it", Effects.ANCHOR, false, false).needs(motion).needs(notSingle),
@@ -1470,7 +1499,7 @@ public final class AppearanceActivity extends Activity {
                         .needs(notPillBar),
                 new Toggle("White ring on the top row", "Instead of the app's colour", "cinematic_white_focus", false, false).after(cinematic)
                         .needs(new Need("Only with Focus ring colour: White (Focus)", () -> !bool("app_glow", false)
-                                && (theme == null || theme.optString("focus_color", "").isEmpty()))));
+                                && (theme == null || Festival.parseColor(theme.optString("focus_color", "")) == 0))));
 
         // 3. Header (the buttons at the top)
         section("Header", SectionIcon.HEADER,
@@ -1485,21 +1514,29 @@ public final class AppearanceActivity extends Activity {
                 new Toggle("System stats", "Free memory and storage", "show_stats", false, false));
 
         // 4. Clock
+        // Analog only shows from Android 12 (HeaderStyle.showAnalog): below it the digital clock stays, whatever is set.
+        boolean analogOk = HeaderStyle.analogSupported(android.os.Build.VERSION.SDK_INT);
         Cycle type = new Cycle("Clock type", "Digital · Analog", "clock_type", new String[]{"Digital", "Analog"},
-                new Object[]{"digital", "analog"}, 0).offAtFirst();
+                new Object[]{"digital", "analog"}, 0) {
+            @Override boolean on() { return super.on() && analogOk; }
+        }.offAtFirst();
+        type.needs(new Need("Analog needs Android 12", () -> analogOk));
+        type.why = analogOk ? "Needs Clock type: Analog" : "Analog needs Android 12";
         Cycle digitalOnly = new Cycle("", "", "clock_type", new String[]{"Digital", "Analog"}, new Object[]{"digital", "analog"}, 0) {
-            @Override boolean on() { return index() == 0; }
+            @Override boolean on() { return index() == 0 || !analogOk; }
         };
         digitalOnly.why = "Digital clock only";
         ToggleChoice date = new ToggleChoice("Date", "Full · Short · Numeric", "date", themeKeyOr("date_format", "full"),
                 new String[]{"Hidden", "Full", "Short", "Numeric"}, new Object[]{"hidden", "full", "short", "numeric"}, 1);
         date.why = "Needs Date on";
         Toggle greetingOn = new Toggle("Greeting", "Above the clock", "show_greeting", true, false);
+        greetingOn.why = "Needs Greeting on";
         Toggle custom = new Toggle("Custom greeting", "Your own text for each time of day", "greeting_custom", false, false);
         custom.why = "Needs Custom greeting on";
         ToggleChoice screensaver = new ToggleChoice("Screensaver clock", "A drifting clock when Home sits idle",
                 "screensaver", configKey("home_idle_clock_minutes", () -> config.homeIdleClockMinutes),
                 new String[]{"Off", "After 2 min", "After 5 min", "After 10 min", "After 30 min"}, new Object[]{0, 2, 5, 10, 30}, 2);
+        screensaver.why = "Needs Screensaver clock on";
         ListPick analogStyle = new ListPick("Analog style", "Minimal · Material · Classic · Glass · Neon · Dots", "analog_style",
                 HeaderStyle.ANALOG_NAMES, HeaderStyle.ANALOG_STYLES);
         analogStyle.after(type);
@@ -1526,7 +1563,11 @@ public final class AppearanceActivity extends Activity {
                         new ColourKey("Clock colour", "Digits or hands", "clock_color", "White")
                                 .needs(new Need("Neon uses the accent colour (unless Clock glow: Clock colour)",
                                         () -> !neon.getAsBoolean() || clockGlow.index() == 1)),
-                        new ColourKey("Accent colour", "Second hand and glow", "clock_accent", "Glow colour")
+                        // unset: the glow colour or focus_color when either is a colour (MainActivity's glowFallback),
+                        // else HeaderStyle.accent's amber
+                        new ColourKey("Accent colour", "Second hand and glow", "clock_accent", () -> theme != null
+                                && (Festival.parseColor(theme.optString(Effects.GLOW_COLOR, "")) != 0
+                                || Festival.parseColor(theme.optString("focus_color", "")) != 0) ? "Glow colour" : "Amber")
                                 .needs(new Need("Needs Clock glow: Accent colour, or analog with Seconds or Neon",
                                         () -> clockGlow.index() == 2 || neon.getAsBoolean() || type.on() && seconds.on())),
                         new ColourKey("Face colour", "Analog dial", "clock_face_color", "Style's own").after(type)
@@ -1566,9 +1607,8 @@ public final class AppearanceActivity extends Activity {
                         new TextEdit("Evening greeting", "Good evening", "greeting_evening").after(custom)));
 
         // 6. Dock
-        Toggle band = new Toggle("Dock band", "Panel behind the top row", "dock_band", true, false);
+        // Dock style also sets the top bar and tile looks (Match dock), so it stays usable with the band off.
         StylePick dockStyle = new StylePick("Dock style", "Band · Wooden shelf · Hover platform · Paper · Pill bar", "dock_style", true);
-        dockStyle.after(band);
         Need standardDock = new Need("Only with Dock style: Standard", () -> !dockStyle.on());
         section("Dock", SectionIcon.DOCK,
                 "Style",
@@ -1596,6 +1636,7 @@ public final class AppearanceActivity extends Activity {
         Slideshow slideshow = new Slideshow();
         slideshow.why = "Needs Slideshow on";
         Toggle moods = new Toggle("Photos follow time of day", "Morning, afternoon and night photos", "wallpaper_moods_on", true, false);
+        moods.why = "Needs Photos follow time of day on";
         ToggleChoice captions = new ToggleChoice("Captions", "Off · Caption file · Picture name", "captions", new Store() {
             @Override public Object get() {
                 return !bool("wallpaper_captions", false) ? "off"
@@ -1608,13 +1649,17 @@ public final class AppearanceActivity extends Activity {
             }
         }, new String[]{"Off", "Caption file", "Picture name"},
                 new Object[]{"off", WallpaperCaptions.TEXT_CAPTION, WallpaperCaptions.TEXT_NAME}, 2);
+        captions.why = "Needs Captions on";
         captions.help = "Caption file: the theme's captions.txt (falls back to the name). "
                 + "Picture name: the photo's own name, also for your pictures.";
         java.util.function.BooleanSupplier mine = () -> WallpaperRotation.CHOICE_MINE.equals(choices.getString(Config.WALLPAPER_CHOICE_KEY, null));
-        Need manyPhotos = new Need("One photo never changes: pick Theme or Your pictures (Picture)", () -> {
+        // A slideshow needs two photos or more: the theme's wallpapers/ collection or your pictures (a lone
+        // wallpaper.jpg, or one photo picked, never changes).
+        Need manyPhotos = new Need("One photo never changes: needs two or more, from Theme or Your pictures (Picture)", () -> {
             String c = choices.getString(Config.WALLPAPER_CHOICE_KEY, null);
-            return c == null || WallpaperRotation.CHOICE_NONE.equals(c) || WallpaperRotation.CHOICE_MINE.equals(c)
-                    || config.wallpapers.size() > 1;
+            if (WallpaperRotation.CHOICE_NONE.equals(c)) return true;
+            if (c == null || WallpaperRotation.CHOICE_MINE.equals(c)) return taggable().size() >= 2;
+            return config.wallpapers.size() > 1;
         });
         section("Wallpaper", SectionIcon.WALLPAPER,
                 "Picture",
@@ -1648,7 +1693,8 @@ public final class AppearanceActivity extends Activity {
         // 9. Focus
         Toggle tilt = new Toggle("Tilt", "Leans the way you move", Effects.TILT, false, true);
         tilt.needs(motion);
-        Cycle style = new Cycle("Focus style", "Classic · tvOS card · tvOS + rim · Floating", Effects.FOCUS_STYLE,
+        tilt.why = "Needs Tilt on";
+        Cycle style = new Cycle("Focus style", "Classic · tvOS card · tvOS + rim · Floating. With wood, paper, hover or pill tiles, the tile's own outline shows instead", Effects.FOCUS_STYLE,
                 new String[]{"Classic glass", "tvOS card", "tvOS + rim", "Floating"},
                 new Object[]{"classic", "tvos", "tvos_rim", "floating"}, 0) {
             @Override int index() {
@@ -1662,8 +1708,10 @@ public final class AppearanceActivity extends Activity {
                 "Focus style",
                 style,
                 new StrengthOnly("Lift & shadow", "How far the card rises", Effects.TVOS + "_strength").after(style).needs(motion).needs(advanced),
+                // the glass ring (Classic), and the outline of wood, hover, paper or pill tiles (Tile look, Dock)
                 new FocusRing()
-                        .needs(new Need("Only with Focus style: Classic glass", () -> style.index() == 0)),
+                        .needs(new Need("Only with Focus style: Classic glass, or a Tile look other than Standard (Dock)",
+                                () -> style.index() == 0 || DockStyle.read(theme).tiles() != DockStyle.STANDARD)),
                 "Focus motion",
                 tilt,
                 new Toggle("Layered parallax", "Art slides against the tilt", Effects.PARALLAX, false, true).after(tilt),
@@ -1678,6 +1726,7 @@ public final class AppearanceActivity extends Activity {
         breathe.needs(motion);
         breathe.why = "Needs Glow on";
         Toggle ambient = new Toggle("Ambient light", "Glow behind the dock", "ambient_glow", true, false);
+        ambient.why = "Needs Ambient light on";
         section("Glow", SectionIcon.GLOW,
                 "Focus glow",
                 breathe,

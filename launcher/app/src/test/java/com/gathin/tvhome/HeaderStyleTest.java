@@ -105,4 +105,29 @@ public class HeaderStyleTest {
         assertEquals(1f, HeaderStyle.scale(1), 0f);
         assertEquals(1.5f, HeaderStyle.scale(9), 0f);
     }
+
+    @Test
+    public void shelfSlideshowVisitsEveryDockAppInTurn() {
+        // starts after the focused tile, then walks round on its own: no app skipped after the wrap
+        int i = HeaderStyle.shelfShowNext(-1, 3, 5);
+        assertEquals(4, i);
+        StringBuilder seen = new StringBuilder();
+        for (int k = 0; k < 6; k++) {
+            i = HeaderStyle.shelfShowNext(i, 3, 5);
+            seen.append(i);
+        }
+        assertEquals("012340", seen.toString());
+        assertEquals(0, HeaderStyle.shelfShowNext(-1, -1, 5));
+        assertEquals(0, HeaderStyle.shelfShowNext(-1, 2, 0));
+    }
+
+    @Test
+    public void analogOnlyFromAndroid12() {
+        HeaderStyle h = new HeaderStyle();
+        h.analog = true;
+        assertEquals(false, h.showAnalog(30));
+        assertEquals(true, h.showAnalog(31));
+        assertEquals(false, HeaderStyle.analogSupported(26));
+        assertEquals(true, HeaderStyle.analogSupported(33));
+    }
 }

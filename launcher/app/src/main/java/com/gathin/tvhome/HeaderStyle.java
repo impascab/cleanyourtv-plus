@@ -122,7 +122,19 @@ final class HeaderStyle {
     }
 
     /** Whether the analog clock can be shown: AnalogClock takes custom faces from Android 12 (API 31). */
-    boolean showAnalog(int sdk) { return analog && sdk >= 31; }
+    boolean showAnalog(int sdk) { return analog && analogSupported(sdk); }
+
+    /** Whether this Android can draw the analog clock at all (below 12 the digital clock shows instead). */
+    static boolean analogSupported(int sdk) { return sdk >= 31; }
+
+    /**
+     * shelf_slideshow: the next dock app to show among count. index is the one shown last (-1 before the first),
+     * focused the tile focus sits on: the show starts after it, then walks its own way round, every app in turn.
+     */
+    static int shelfShowNext(int index, int focused, int count) {
+        int n = Math.max(1, count);
+        return Math.floorMod((index >= 0 ? index : Math.max(-1, focused)) + 1, n);
+    }
 
     /** The analog clock's diameter in dp for clock_size. */
     int analogDp() { return clockSize == 0 ? 72 : clockSize == 2 ? 128 : clockSize == 3 ? 160 : 96; }

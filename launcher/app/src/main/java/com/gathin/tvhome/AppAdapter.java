@@ -1105,8 +1105,19 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
                 lookOverlay = null;
                 look = newLook;
                 if (look == DockStyle.STANDARD) {
+                    // undo the look's pose: its pivot at the bottom edge and the animation's redraw listener, which
+                    // the card's own focus animations would otherwise keep running
+                    card.animate().cancel();
+                    card.animate().setUpdateListener(null);
                     card.setRotation(0f);
                     card.setRotationX(0f);
+                    if (android.os.Build.VERSION.SDK_INT >= 28) {
+                        card.resetPivot();
+                    } else {
+                        ViewGroup.LayoutParams lp = card.getLayoutParams();
+                        card.setPivotX((card.getWidth() > 0 ? card.getWidth() : lp.width) / 2f);
+                        card.setPivotY((card.getHeight() > 0 ? card.getHeight() : lp.height) / 2f);
+                    }
                     return;
                 }
                 lookU = density / 2f;

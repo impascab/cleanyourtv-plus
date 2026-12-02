@@ -14,8 +14,8 @@ The core takes a switch only if it changes nothing until a theme or `config.xml`
    site's Switches tab picks it up from there.
 4. If it adds a row to Launcher settings, put its strings in `launcher/app/src/main/res/values/strings.xml`
    and every `values-*` folder, and name the row in `docs/launcher.md`'s list of the rows the page shows
-   (under **Launcher settings and the default home**), as the label the TV shows it with. (In this personal
-   build the rows live in `AppearanceActivity.buildSections`; the old row layout and its test are gone.)
+   (under **Launcher settings and the default home**), as the label the TV shows it with. (In cleanyourtv-plus,
+   the rows live in `AppearanceActivity.buildSections`; the old row layout and its test are gone.)
 5. With the key off, nothing new runs: no receiver, no service, no write, no permission grant in the install
    script. The bot checks this in the diff, not in the description.
 6. Add a JVM unit test under `launcher/app/src/test/java/com/gathin/tvhome/` for any logic that can be tested

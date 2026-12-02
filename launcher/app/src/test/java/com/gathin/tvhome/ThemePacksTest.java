@@ -1,6 +1,7 @@
 package com.gathin.tvhome;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import java.io.File;
@@ -64,5 +65,17 @@ public class ThemePacksTest {
                 "power_on_home", "restore_key_services", "live_tv_package", "hidden_apps"}) {
             assertTrue(key, ThemePacks.DEVICE_KEYS.contains(key));
         }
+    }
+
+    @Test
+    public void aBaseThemePushUnderAPackClearsTheTvsChoices() {
+        // the active theme (a pack's) unchanged, nothing recorded for the base yet (a launcher update): unchanged
+        assertFalse(Config.themeChanged("10@1:abc", "10@1:abc", null, "20@2:r1"));
+        // the base theme pushed or reset while the pack is shown
+        assertTrue(Config.themeChanged("10@1:abc", "10@1:abc", "20@2:r1", "20@3:r2"));
+        assertFalse(Config.themeChanged("10@1:abc", "10@1:abc", "20@2:r1", "20@2:r1"));
+        // the active theme changed (a push, or another pack)
+        assertTrue(Config.themeChanged("10@1:abc", "11@4:abd", "20@2:r1", "20@2:r1"));
+        assertTrue(Config.themeChanged(null, "11@4:abd", null, "20@2:r1"));
     }
 }

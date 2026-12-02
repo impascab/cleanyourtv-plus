@@ -159,15 +159,23 @@ final class TileLook {
         private final float u, density;
         /** The dock's own style: the peeling corner shows the kraft paper only over the paper strip. */
         private final int dock;
+        /** focus_color (0 = the look's own outline colour): the focused tile's ring in every look. */
+        private final int focusRing;
         private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final RectF r = new RectF();
         private final Path path = new Path();
 
-        Decoration(StyleArt art, int dock) {
+        Decoration(StyleArt art, int dock, int focusRing) {
             this.art = art;
             this.u = art.u;
             this.density = art.density;
             this.dock = dock;
+            this.focusRing = focusRing;
+        }
+
+        /** The focused outline: focus_color when one is chosen, else the look's own colour. */
+        static int ringColor(int focusRing, int lookColor) {
+            return focusRing != 0 ? (0xFF000000 | focusRing) : lookColor;
         }
 
         @Override
@@ -235,7 +243,7 @@ final class TileLook {
                     art.oval(c, 0.03f * w, h, 0.97f * w, h + 26 * u, 0x99000000, 0.7f);
                     slab(c, w, h, radius, focused ? 18 * u : 10 * u, 0xFF140B05);
                     slab(c, w, h, radius, focused ? 14 * u : 6 * u, 0xFF2A1A0C);
-                    if (focused) ring(c, w, h, radius, 6 * u, 0xFFFFE4B8);
+                    if (focused) ring(c, w, h, radius, 6 * u, ringColor(focusRing, 0xFFFFE4B8));
                     break;
                 case DockStyle.HOVER:
                     if (!focused) {
@@ -249,7 +257,7 @@ final class TileLook {
                     } else {
                         r.set(-4 * u, -4 * u, w + 4 * u, h + 4 * u);
                         art.glow(c, r, radius + 4 * u, 30 * u, 0x49D7FF, 0.55f);
-                        ring(c, w, h, radius, 4 * u, 0xFF7FE9FF);
+                        ring(c, w, h, radius, 4 * u, ringColor(focusRing, 0xFF7FE9FF));
                     }
                     break;
                 case DockStyle.PAPER: {
@@ -258,7 +266,7 @@ final class TileLook {
                     art.softShadow(c, r, radius + g, 0, focused ? 26 * u : 12 * u, focused ? 26 * u : 16 * u, g,
                             focused ? 0.35f : 0.28f);
                     // focused: a pen-ink outline round the white border
-                    if (focused) ring(c, w, h, radius, g + 5 * u, 0xFF2C4F9A);
+                    if (focused) ring(c, w, h, radius, g + 5 * u, ringColor(focusRing, 0xFF2C4F9A));
                     ring(c, w, h, radius, g, 0xFFFFFFFF);
                     break;
                 }
@@ -266,7 +274,7 @@ final class TileLook {
                     r.set(0, 0, w, h);
                     art.softShadow(c, r, radius, 0, focused ? 10 * u : 6 * u, focused ? 24 * u : 14 * u, 0,
                             focused ? 0.3f : 0.22f);
-                    if (focused) ring(c, w, h, radius, 5 * u, 0xF2FFFFFF);
+                    if (focused) ring(c, w, h, radius, 5 * u, ringColor(focusRing, 0xF2FFFFFF));
                     break;
                 default:
             }

@@ -72,14 +72,17 @@ final class DockStyle {
     /** The PART_VALUES row of a part's choice, for the settings list. */
     static int partRow(int choice) { return choice == MATCH ? 0 : choice + 1; }
 
-    /** The value a PART_VALUES row stores; null (key removed) for "Match dock", the default. */
+    /**
+     * The value a PART_VALUES row stores: "match" for "Match dock" too, stored rather than the key removed, so it
+     * also beats a theme's own tile_style or top_bar_style.
+     */
     static String partValue(int row) {
-        return row <= 0 || row >= PART_VALUES.length ? null : PART_VALUES[row];
+        return PART_VALUES[Math.max(0, Math.min(PART_VALUES.length - 1, row))];
     }
 
-    /** The value a DOCK_VALUES row stores; null (key removed) for today's dock, the default. */
+    /** The value a DOCK_VALUES row stores: "band" for today's dock too, so it also beats a theme's own dock_style. */
     static String dockValue(int row) {
-        return row <= 0 || row >= DOCK_VALUES.length ? null : DOCK_VALUES[row];
+        return DOCK_VALUES[Math.max(0, Math.min(DOCK_VALUES.length - 1, row))];
     }
 
     /** Whether anything differs from today's look. */

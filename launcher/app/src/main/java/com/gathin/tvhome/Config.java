@@ -63,6 +63,7 @@ final class Config {
     }
     private static final String THEME_REVISION_NAME = "theme_revision";
     private static final String THEME_SIGNATURE_KEY = "theme_signature";
+    private static final String THEME_BASE_SIGNATURE_KEY = "theme_base_signature";
 
     final List<String> dockApps;
     /** Grid apps fill the dock slots dock_apps leaves free (config.xml, fill_dock); on by default, false leaves the slots empty. */
@@ -222,6 +223,8 @@ final class Config {
     final int wallpaperDim;
     /** Darkened edges: a radial gradient view drawn over the wallpaper (MainActivity.addVignette), 0-80 (% black at the corners); 0 is off. */
     int wallpaperVignette;
+    /** The focused outline on tile_style tiles (wood, hover, paper, pill): focus_color, white for "white", else 0. */
+    int tileRingColor;
     /** wallpaper_caption_text (WallpaperCaptions.TEXT_*) and wallpaper_caption_pos (CAPTION_POSITIONS). */
     String wallpaperCaptionText = WallpaperCaptions.TEXT_CAPTION;
     int wallpaperCaptionPos;
@@ -280,6 +283,15 @@ final class Config {
     /** The focus highlight's look (config.xml, glass_style): {@link #GLASS_DEFAULT}, {@link #GLASS_RIM} or {@link #GLASS_HALO}. */
     final String glassStyle;
     final int focusColor;
+
+    /**
+     * The ring a tile_style tile draws when focused, from focus_color: a #RRGGBB, or white for "white" (Appearance's
+     * Focus ring colour: White; the glass reads it as no colour, i.e. plain glass). 0: the look's own outline.
+     */
+    static int tileRingColor(String focusColor) {
+        if (focusColor != null && "white".equalsIgnoreCase(focusColor.trim())) return 0xFFFFFFFF;
+        return Festival.parseColor(focusColor);
+    }
 
     static final String GLOW_RADIAL = "radial", GLOW_HORIZON = "horizon";
     static final String GLASS_DEFAULT = "glass", GLASS_RIM = "rim", GLASS_HALO = "halo";
@@ -605,6 +617,12 @@ final class Config {
             }
         }
         if (json != null) applied = true;
+        // A theme push or reset invalidates choices made on the TV. On first use, remember the
+        // current theme without clearing choices from an older launcher version.
+        // Before the overrides are laid over the theme: a push clears them, and this load must not use them.
+        SharedPreferences choices = ctx.getSharedPreferences(SETTINGS_NAME, Context.MODE_PRIVATE);
+        // Unmounted storage looks like a theme reset; compare only once the file is readable.
+        if (mounted) syncThemeChoices(choices, dir, themeFile, baseDir, file);
         // On-TV overrides from Appearance & effects, laid over whichever theme is active.
         json = Appearance.mergeInto(json, Appearance.overrides(ctx));
         Appearance.lastTheme = json;
@@ -724,11 +742,6 @@ final class Config {
         }
         // A top-bar app is moved there, not copied: it leaves the grid.
         for (String pkg : topBarApps) if (!hidden.contains(pkg)) hidden.add(pkg);
-        // A theme push or reset invalidates choices made on the TV. On first use, remember the
-        // current theme without clearing choices from an older launcher version.
-        SharedPreferences choices = ctx.getSharedPreferences(SETTINGS_NAME, Context.MODE_PRIVATE);
-        // Unmounted storage looks like a theme reset; compare only once the file is readable.
-        if (mounted) syncThemeChoices(choices, dir, themeFile);
         int chosenColumns = choices.getInt("columns", columns);
         if (chosenColumns >= 4 && chosenColumns <= 7) columns = chosenColumns;
         int chosenRows = choices.getInt(ROWS_BELOW_DOCK_KEY, rowsBelow);
@@ -809,6 +822,7 @@ final class Config {
                 Math.max(0, Math.min(600, openOnStartNetworkWait)), openOnStartOnWake, iconOnlyVpn, clockFormat, backOpensClock, glowSnap,
                 settingsKeyClearTask, settingsButtonPanel, Festival.parseColor(focusColor));
         built.wallpaperVignette = wallpaperVignette;
+        built.tileRingColor = tileRingColor(focusColor);
         if (json != null) {
             built.wallpaperCaptionText = WallpaperCaptions.TEXT_NAME.equals(json.optString("wallpaper_caption_text"))
                     ? WallpaperCaptions.TEXT_NAME : WallpaperCaptions.TEXT_CAPTION;
@@ -850,11 +864,19 @@ final class Config {
         return races;
     }
 
-    private static void syncThemeChoices(SharedPreferences choices, File dir, File config) {
+    /**
+     * Clears the TV's choices after a theme push or reset. dir and config are the active theme's (a pack's, when one
+     * is chosen); baseDir and baseConfig the base theme's, which a manage.py push or reset also changes while a pack
+     * is shown, so it is watched as well (under its own key: a launcher update does not clear anything for it).
+     */
+    private static void syncThemeChoices(SharedPreferences choices, File dir, File config, File baseDir, File baseConfig) {
         File revision = dir == null ? null : new File(dir, THEME_REVISION_NAME);
         String token = revisionToken(revision);
         String signature = fileStamp(config) + ":" + token;
         String seen = choices.getString(THEME_SIGNATURE_KEY, null);
+        String baseSignature = fileStamp(baseConfig) + ":"
+                + revisionToken(baseDir == null ? null : new File(baseDir, THEME_REVISION_NAME));
+        String seenBase = choices.getString(THEME_BASE_SIGNATURE_KEY, null);
         // Your own pictures are not part of a theme: they stay the wallpaper through a theme switch or push.
         boolean keepMine = WallpaperRotation.CHOICE_MINE.equals(choices.getString(WALLPAPER_CHOICE_KEY, null));
         if (seen == null) {
@@ -870,8 +892,8 @@ final class Config {
                 Appearance.forget(editor);
             }
             if (keepMine) editor.putString(WALLPAPER_CHOICE_KEY, WallpaperRotation.CHOICE_MINE);
-            editor.putString(THEME_SIGNATURE_KEY, signature).commit();
-        } else if (!seen.equals(signature)) {
+            editor.putString(THEME_SIGNATURE_KEY, signature).putString(THEME_BASE_SIGNATURE_KEY, baseSignature).commit();
+        } else if (themeChanged(seen, signature, seenBase, baseSignature)) {
             SharedPreferences.Editor editor = choices.edit().remove("columns").remove("animations").remove("advanced_effects")
                     .remove(ROWS_BELOW_DOCK_KEY).remove(WALLPAPER_CHOICE_KEY).remove(DOCK_OPACITY_KEY)
                     .remove(CLOCK_FORMAT_KEY).remove(WALLPAPER_ROTATION_CHOICE_KEY).remove(WALLPAPER_DIM_CHOICE_KEY)
@@ -879,8 +901,20 @@ final class Config {
             Effects.forget(editor);
             Appearance.forget(editor);
             if (keepMine) editor.putString(WALLPAPER_CHOICE_KEY, WallpaperRotation.CHOICE_MINE);
-            editor.putString(THEME_SIGNATURE_KEY, signature).commit();
+            editor.putString(THEME_SIGNATURE_KEY, signature).putString(THEME_BASE_SIGNATURE_KEY, baseSignature).commit();
+        } else if (seenBase == null) {
+            // first run of a launcher that watches the base theme too: remember it, clear nothing
+            choices.edit().putString(THEME_BASE_SIGNATURE_KEY, baseSignature).commit();
         }
+    }
+
+    /**
+     * Whether the theme changed since the TV's choices were made: the active theme (seen against signature), or the
+     * base theme under a pack (seenBase against baseSignature; null, not recorded yet, counts as unchanged).
+     */
+    static boolean themeChanged(String seen, String signature, String seenBase, String baseSignature) {
+        if (seen == null || !seen.equals(signature)) return true;
+        return seenBase != null && !seenBase.equals(baseSignature);
     }
 
     static boolean oneOf(int value, int[] allowed) {

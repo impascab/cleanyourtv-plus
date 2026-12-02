@@ -11,6 +11,14 @@ android {
         // Xiaomi: docs/devices/xiaomi-mitv-aetp0-dofus.md (com.ts.launcher).
         // ColorOS TV: docs/devices/oppo-k9-55-oppocnm632.md (com.oneplus.tv.launcher2).
         applicationId providers.gradleProperty('launcherApplicationId').getOrElse('com.gathin.tvhome')
+        // cleanyourtv-plus releases (-Pplus=true): their own app id and name, so they install next to the official
+        // launcher instead of over it (a different signing key could not update it anyway).
+        manifestPlaceholders = [appLabel: '@string/app_name']
+        if (providers.gradleProperty('plus').map { it.toBoolean() }.getOrElse(false)) {
+            applicationId 'io.github.impascab.cleanyourtvplus'
+            versionNameSuffix '-plus.1'
+            manifestPlaceholders = [appLabel: 'cleanyourtv plus']
+        }
         minSdk 26
         targetSdk 34
         versionCode 15

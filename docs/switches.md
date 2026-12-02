@@ -82,7 +82,7 @@ rule sit on its wanted list until a screenshot arrives.
 | `effects_strength` | <img src="switches/focus_tilt.jpg" width="320" alt="effects_strength strong, with the motion effects on on a TV"> |
 | `wallpaper_vignette` | <img src="switches/dock_style.jpg" width="320" alt="wallpaper_vignette medium: darker corners on the wallpaper on a TV"> |
 | `living_wallpaper` | <img src="switches/dock_style.jpg" width="320" alt="living_wallpaper: the wallpaper mid-drift on a TV"> |
-| `focus_color` | <img src="switches/focus_color.jpg" width="320" alt="focus_color: the colour chooser in Appearance settings on a TV"> |
+| `focus_color` | <img src="switches/focus_color.jpg" width="320" alt="focus_color magenta: the ring round the focused tile on a TV"> |
 | `settings_button_panel` | <img src="switches/settings_button_panel.jpg" width="320" alt="settings_button_panel on a TV: the quick settings panel opened from the on-screen Settings button"> |
 
 `icon_tiles` is a `config.xml` key rather than a theme key, as its type cell in the Keys table says: the

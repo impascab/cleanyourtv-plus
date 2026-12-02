@@ -378,6 +378,8 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     private View spark;
     private Runnable breathing;
     private boolean breathingOn;
+    /** Keeps the breathing glow (and ripple) sized round the glass on each frame; removed in onDestroy. */
+    private ViewTreeObserver.OnPreDrawListener glowFollow;
     /** Header and top shelf options (clock and date fonts, greetings, auto-hide, shelf style, recents, slideshow). */
     private HeaderStyle hs = HeaderStyle.DEFAULT;
     private LinearLayout recentsRow;
@@ -786,8 +788,8 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         if (dockDeco != null && look.dock != DockStyle.STANDARD) {
             dockDeco.setStyle(look.dock, styleArt, animations && !reducedMotion,
                     Typeface.create("sans-serif-medium", Typeface.NORMAL));
-            // the pill bar shows the focused app's name itself: no position dots
-            if (look.dock == DockStyle.PILL) heroDotsShown = false;
+            // the pill bar shows the focused app's name itself: no position dots (only drawn with the dock band)
+            if (look.dock == DockStyle.PILL && cfg.dockBand) heroDotsShown = false;
         }
         dockDecoration = dockDeco;
         if (dockDeco != null) {
@@ -795,7 +797,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             if (fx.has(Effects.I_FROST_DOCK) && wallpaperPlayer != null) setUpFrost(dockDeco);
         }
         // tile_style: drawn after the dock, so the tiles' thickness and outlines lie over the shelf or platform
-        if (look.tiles() != DockStyle.STANDARD) grid.addItemDecoration(new TileLook.Decoration(styleArt, look.dock));
+        if (look.tiles() != DockStyle.STANDARD) grid.addItemDecoration(new TileLook.Decoration(styleArt, look.dock, cfg.tileRingColor));
         if (cfg.fadeRows) TopFade.attach(grid, 48 * density);
         // Reduced motion: the tiles are simply there, with no entrance (reloadApps skips it there too).
         if (animations && !reducedMotion) {
@@ -1245,6 +1247,10 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         resumed = true;
         if (glassShown) breathe(true);
         inFront = true;
+        if (shelfShow != null) {
+            hero.removeCallbacks(shelfShow);
+            hero.postDelayed(shelfShow, 4000);
+        }
         // A festival that started or ended while Home was in the background: rebuild with or without it.
         if (festive != festival.active(LocalDate.now())) {
             recreate();
@@ -1466,6 +1472,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         super.onPause();
         resumed = false;
         breathe(false);
+        if (shelfShow != null) hero.removeCallbacks(shelfShow);
         getSharedPreferences(Config.SETTINGS_NAME, MODE_PRIVATE).unregisterOnSharedPreferenceChangeListener(lateSettings);
         getWindow().getDecorView().removeCallbacks(themePreview);
         inFront = false;
@@ -1561,8 +1568,11 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         super.onDestroy();
         if (clicks != null) clicks.release();
         stopJiggle();
+        if (shelfShow != null) hero.removeCallbacks(shelfShow);
         ViewTreeObserver tree = getWindow().getDecorView().getViewTreeObserver();
         if (tree.isAlive()) tree.removeOnGlobalFocusChangeListener(glassFocusListener);
+        ViewTreeObserver glassTree = glass.getViewTreeObserver();
+        if (glowFollow != null && glassTree.isAlive()) glassTree.removeOnPreDrawListener(glowFollow);
         RemoteKeys.release(this);
         cancelHoldOk();
         if (gameDay != null) gameDay.shutdown();
@@ -2082,8 +2092,9 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         }
         glassCardW = card.getWidth();
         glassCardRect.set(r);
-        // a tile_style tile shows its own focus (outline, ring, lift): the floating glass would double it
-        glass.setVisibility(adapter.lookAt(position) != DockStyle.STANDARD ? View.INVISIBLE : View.VISIBLE);
+        // a tile_style tile shows its own focus (outline, ring, lift): the floating glass would double it.
+        // tvos_focus: the card carries the focus, the glass stays unseen (set up in onCreate).
+        glass.setVisibility(fx.tvos || adapter.lookAt(position) != DockStyle.STANDARD ? View.INVISIBLE : View.VISIBLE);
         glassTargetX = x;
         glassTargetY = y;
         // Cinematic shelf: the highlight glows in the dock app's colour, plain white in the grid (and on the dock with
@@ -2544,12 +2555,14 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             int size = Math.round(28f * density);
             parent.addView(spark, parent.indexOfChild(glass), new FrameLayout.LayoutParams(size, size));
         }
-        glass.getViewTreeObserver().addOnPreDrawListener(() -> {
+        if (glowFollow != null) glass.getViewTreeObserver().removeOnPreDrawListener(glowFollow);
+        glowFollow = () -> {
             ViewGroup.LayoutParams g = glass.getLayoutParams();
             sizeAround(breathe, g, glass.getTranslationX(), glass.getTranslationY());
             if (ripple != null) sizeAround(ripple, g, glass.getTranslationX(), glass.getTranslationY());
             return true;
-        });
+        };
+        glass.getViewTreeObserver().addOnPreDrawListener(glowFollow);
         final long period = fx.breathePeriodMs();
         final float low = fx.breatheMin(), high = fx.breatheMax();
         final int anim = fx.glowAnim;
@@ -3157,6 +3170,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
 
     /** shelf_slideshow: after 20 s without a key on the dock, the shelf cycles the dock apps every 6 s. */
     private void startShelfShow() {
+        if (shelfShow != null) hero.removeCallbacks(shelfShow);
         shelfShowIndex = -1;
         shelfShow = new Runnable() {
             @Override public void run() {
@@ -3164,7 +3178,9 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
                 boolean onDock = lastFocused >= 0 && lastFocused < COLUMNS && glassShown;
                 if (resumed && onDock && idle > 20_000) {
                     int count = Math.min(COLUMNS, adapter.getItemCount());
-                    shelfShowIndex = (Math.max(shelfShowIndex, lastFocused) + 1) % Math.max(1, count);
+                    // its own counter, started once from the focused tile: max() with lastFocused skipped the apps
+                    // before it after every wrap
+                    shelfShowIndex = HeaderStyle.shelfShowNext(shelfShowIndex, lastFocused, count);
                     String label = adapter.labelAt(shelfShowIndex);
                     if (label != null) {
                         fillHero(shelfShowIndex, label);
@@ -3217,7 +3233,8 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             long now = android.os.SystemClock.uptimeMillis();
             if (now - lastSync[0] < 1000) return;
             lastSync[0] = now;
-            grid.invalidateItemDecorations();
+            // a redraw only: invalidateItemDecorations() would also request a layout every second
+            grid.invalidate();
         };
     }
 
@@ -3252,8 +3269,13 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         grid.removeCallbacks(jiggle);
         jiggle = null;
         for (int i = 0; i < grid.getChildCount(); i++) {
-            View c = grid.getChildAt(i).findViewById(R.id.card);
-            if (c != null) c.setRotation(0f);
+            View item = grid.getChildAt(i);
+            View c = item.findViewById(R.id.card);
+            if (c == null) continue;
+            // a tile_style tile goes back to its resting turn (paper stickers lean), not flat
+            RecyclerView.ViewHolder vh = grid.getChildViewHolder(item);
+            c.setRotation(vh instanceof AppAdapter.Holder && !c.isFocused()
+                    ? TileLook.restTurn(((AppAdapter.Holder) vh).look, ((AppAdapter.Holder) vh).lookColumn) : 0f);
         }
     }
 
