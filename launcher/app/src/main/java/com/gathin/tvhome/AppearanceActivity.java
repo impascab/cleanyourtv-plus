@@ -944,6 +944,11 @@ public final class AppearanceActivity extends Activity {
 
         buildSections();
         setContentView(screen);
+        // Android calls this before the new view's own focus listener: a sidebar item's listener still sees which
+        // line of the list had the focus, and clears it itself.
+        screen.getViewTreeObserver().addOnGlobalFocusChangeListener((was, now) -> {
+            if (now != null && isInside(now, listScroll)) lastListFocus = now;
+        });
         showSection(0);
         reload();
         restorePlace();
@@ -952,6 +957,40 @@ public final class AppearanceActivity extends Activity {
 
     /** Set by onCreate, whose reload() is fresh: the onResume right after it skips its own (one Config.load less). */
     private boolean justCreated;
+
+    /** True while a D-pad move is handled: a sidebar item that gets the focus then was chosen with the remote. */
+    private boolean navKey;
+    /** True while the code itself sends the focus to the sidebar on purpose (Back with nothing usable to return to). */
+    private boolean toSidebar;
+    /** The view in the list that had the focus last; null once the focus is in the sidebar. */
+    private View lastListFocus;
+
+    /** The nearest usable line to {@code from} on the page shown: the same line, then the next ones, then the ones
+     *  above; the page's first usable line when that view is not on it. */
+    private View recoverTarget(View from) {
+        // isShown: Android would also focus a line of a hidden page
+        if (!shownPage().list.isShown()) return null;
+        List<View> s = stops(shownPage());
+        int at = -1;
+        for (int i = 0; i < s.size(); i++) if (s.get(i) == from || isInside(from, s.get(i))) at = i;
+        if (at >= 0) {
+            for (int d = 0; d < s.size(); d++) {
+                for (int i : new int[]{at + d, at - d}) {
+                    if (i < 0 || i >= s.size() || !s.get(i).isShown()) continue;
+                    View f = firstFocusableEnabled(s.get(i));
+                    if (f != null) return f;
+                }
+            }
+        }
+        return firstFocusableEnabled(shownPage().list);
+    }
+
+    /** The sidebar item of section {@code index} has the focus: show that section's page. */
+    private void enterSection(int index) {
+        placeRow = null;
+        // Also back to the section's own page when a sub-page of it was open (Left from the sub-page).
+        if (current != index || sub != null) showSection(index);
+    }
 
     /** The list area: a vertical stack that holds one page's list at a time. */
     private static final class FrameLayoutHolder extends LinearLayout {
@@ -979,28 +1018,42 @@ public final class AppearanceActivity extends Activity {
     }
 
     /** Shows a line's sub-page in place of its section's page, on its first usable line. */
+    // The page that has the focus is hidden only after the focus has moved to the page that replaces it: hiding it
+    // first sends the focus to the first item of the sidebar ("Home grid"), whose focus listener then shows that
+    // section, so a sub-page of any other section opened under "Home grid" with both pages on screen.
     private void openSub(Opener o) {
-        pages.get(current).list.setVisibility(View.GONE);
+        Page from = pages.get(current);
+        o.page.list.setVisibility(View.VISIBLE);
+        View first = firstFocusableEnabled(o.page.list);
+        if (first == null) {   // nothing on it can be used (its line is greyed out then)
+            o.page.list.setVisibility(View.GONE);
+            return;
+        }
         sub = o.page;
-        sub.list.setVisibility(View.VISIBLE);
+        first.requestFocus();
+        from.list.setVisibility(View.GONE);
         sectionTitle.setText(sectionNames.get(current) + "  ›  " + o.label);
         listScroll.scrollTo(0, 0);
         desc.setText("");
-        View first = firstFocusableEnabled(sub.list);
-        if (first != null) first.requestFocus();
     }
 
     /** Back from a sub-page: its section's page again, on the line that opened it. */
     private void closeSub() {
         Opener o = sub.from;
-        sub.list.setVisibility(View.GONE);
+        Page closing = sub;
         sub = null;
         pages.get(current).list.setVisibility(View.VISIBLE);
-        sectionTitle.setText(sectionNames.get(current));
         View back = firstFocusableEnabled(o.line);
         if (back == null && o.fold != null) back = o.fold.header;
         if (back == null) back = sideItems.get(current);
-        back.requestFocus();
+        toSidebar = true;
+        try {
+            back.requestFocus();
+        } finally {
+            toSidebar = false;
+        }
+        closing.list.setVisibility(View.GONE);
+        sectionTitle.setText(sectionNames.get(current));
     }
 
     /** One section: its sidebar item and its page of lines. */
@@ -1016,9 +1069,21 @@ public final class AppearanceActivity extends Activity {
         item.setBackground(sideItem());
         item.setOnFocusChangeListener((v, f) -> {
             if (!f) return;
-            placeRow = null;
-            // Also back to the section's own page when a sub-page of it was open (Left from the sub-page).
-            if (current != index || sub != null) showSection(index);
+            // Not moved here by the remote but dropped here by Android, because the line that had the focus was
+            // hidden or greyed out: stay on the page shown, on its nearest usable line, rather than switch sections.
+            View from = lastListFocus;
+            lastListFocus = null;
+            if (!navKey && !toSidebar && from != null) {
+                // Decided once the change that dropped the focus has finished (it may move the focus on itself).
+                v.post(() -> {
+                    if (!v.isFocused()) return;
+                    View back = recoverTarget(from);
+                    if (back != null) back.requestFocus();
+                    else enterSection(index);
+                });
+                return;
+            }
+            enterSection(index);
         });
         item.setOnClickListener(v -> focusList());
         LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
@@ -1194,7 +1259,7 @@ public final class AppearanceActivity extends Activity {
             for (Row r : page.rows) {
                 if (r instanceof Opener && r.label.equals(place.sub) && reachable(r)) {
                     openSub((Opener) r);
-                    shown = sub;
+                    if (sub != null) shown = sub;
                     break;
                 }
             }
@@ -1251,6 +1316,19 @@ public final class AppearanceActivity extends Activity {
      *  the sidebar enters the list at its first line; Back on a sub-page returns to the line that opened it. */
     @Override
     public boolean dispatchKeyEvent(android.view.KeyEvent e) {
+        int k = e.getKeyCode();
+        boolean move = k == android.view.KeyEvent.KEYCODE_DPAD_UP || k == android.view.KeyEvent.KEYCODE_DPAD_DOWN
+                || k == android.view.KeyEvent.KEYCODE_DPAD_LEFT || k == android.view.KeyEvent.KEYCODE_DPAD_RIGHT;
+        boolean was = navKey;
+        if (move) navKey = true;
+        try {
+            return handleKey(e);
+        } finally {
+            navKey = was;
+        }
+    }
+
+    private boolean handleKey(android.view.KeyEvent e) {
         if (sub != null && e.getKeyCode() == android.view.KeyEvent.KEYCODE_BACK) {
             if (e.getAction() == android.view.KeyEvent.ACTION_UP && !e.isCanceled()) closeSub();
             return true;
