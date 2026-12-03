@@ -16,7 +16,7 @@ android {
         manifestPlaceholders = [appLabel: '@string/app_name']
         if (providers.gradleProperty('plus').map { it.toBoolean() }.getOrElse(false)) {
             applicationId 'io.github.impascab.cleanyourtvplus'
-            versionNameSuffix '-plus.1'
+            versionNameSuffix '-plus.2'
             manifestPlaceholders = [appLabel: 'cleanyourtv plus']
         }
         minSdk 26
