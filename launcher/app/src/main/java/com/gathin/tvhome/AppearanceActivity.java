@@ -50,6 +50,8 @@ public final class AppearanceActivity extends Activity {
         String help;
         /** A subtitle worked out on each refresh; null, or a null result, keeps sub. */
         java.util.function.Supplier<String> liveSub;
+        /** Hides the line while true (checked on each refresh); null keeps it shown. */
+        java.util.function.BooleanSupplier hidden;
         Row parent;
         LinearLayout line;
         TextView subView;
@@ -775,6 +777,8 @@ public final class AppearanceActivity extends Activity {
     private final class Opener extends Row {
         final Object[] items;
         Page page;
+        /** The sub-page's title after the section's name; null uses the label. */
+        String title;
         Opener(String label, String sub, Object... items) { super(label, sub); this.items = items; }
         @Override void build(LinearLayout c) {
             TextView b = pill(c);
@@ -862,6 +866,7 @@ public final class AppearanceActivity extends Activity {
                 }
                 if (!saved) notSaved();
                 reload();
+                fetchLook();
             });
         }
         @Override void refresh() { chooser.show(index(), true); }
@@ -894,6 +899,172 @@ public final class AppearanceActivity extends Activity {
             startActivity(new android.content.Intent().setComponent(c).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
         } catch (android.content.ActivityNotFoundException | SecurityException e) {
             android.widget.Toast.makeText(this, R.string.not_available, android.widget.Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    // ---- the chosen screensaver's own options (ScreensaverLook) ---------------------------------------------------
+
+    private TvDreamPick tvDream;
+    private Opener lookOpener;
+    private Action lookFallback;
+    /** What the chosen screensaver answered; null when it offers no options of its own. */
+    private ScreensaverLook.Answer lookAnswer;
+    private String lookPkg;
+    /** Its standard settings screen, for one that doesn't offer its options. */
+    private android.content.ComponentName lookSettings;
+    private final java.util.concurrent.ExecutorService lookReader = java.util.concurrent.Executors.newSingleThreadExecutor();
+    private int lookAsk;
+
+    /** Asks the chosen screensaver for its options off the main thread (its app may have to start first). */
+    private void fetchLook() {
+        if (tvDream == null) return;
+        android.content.ComponentName dream = TvScreensaver.enabled(this) ? TvScreensaver.current(this) : null;
+        int ask = ++lookAsk;
+        lookReader.execute(() -> {
+            String pkg = dream == null ? null : dream.getPackageName();
+            ScreensaverLook.Answer answer = pkg == null ? null : ScreensaverLook.rows(this, pkg);
+            android.content.ComponentName settings = answer == null ? TvScreensaver.settingsActivity(this, dream) : null;
+            runOnUiThread(() -> {
+                if (ask != lookAsk || isFinishing() || isDestroyed()) return;
+                applyLook(pkg, answer, settings);
+            });
+        });
+    }
+
+    /** Rebuilds the options sub-page from an answer, keeping the focus on the same option when it was open. */
+    private void applyLook(String pkg, ScreensaverLook.Answer answer, android.content.ComponentName settings) {
+        String focusedKey = null;
+        View f = getCurrentFocus();
+        if (f != null && sub == lookOpener.page) {
+            for (Row r : lookOpener.page.rows) {
+                if (r instanceof LookRow && isInside(f, r.line)) focusedKey = ((LookRow) r).item.key;
+            }
+        }
+        lookPkg = pkg;
+        lookAnswer = answer;
+        lookSettings = settings;
+        lookOpener.title = answer != null && !answer.title.isEmpty() ? answer.title : null;
+        refill(lookOpener.page, lookItems(answer));
+        reload();
+        if (sub == lookOpener.page) {
+            if (answer == null) {
+                closeSub();
+                return;
+            }
+            sectionTitle.setText(sectionNames.get(current) + "  ›  " + (lookOpener.title != null ? lookOpener.title : lookOpener.label));
+            View target = null;
+            for (Row r : lookOpener.page.rows) {
+                if (r instanceof LookRow && ((LookRow) r).item.key.equals(focusedKey)) target = firstFocusableEnabled(r.line);
+            }
+            if (target == null) target = firstFocusableEnabled(lookOpener.page.list);
+            if (target != null) target.requestFocus();
+        }
+    }
+
+    /** The sub-page's cards and lines: a card per section, in the screensaver's order. */
+    private Object[] lookItems(ScreensaverLook.Answer answer) {
+        List<Object> out = new ArrayList<>();
+        if (answer == null) return out.toArray();
+        java.util.Map<String, LookRow> byKey = new java.util.HashMap<>();
+        String section = null;
+        for (ScreensaverLook.Item it : answer.items) {
+            if (!it.section.equals(section)) {
+                section = it.section;
+                if (!section.isEmpty()) out.add(section);
+            }
+            LookRow r = new LookRow(it, answer.items);
+            byKey.put(it.key, r);
+            out.add(r);
+        }
+        for (Object o : out) {
+            if (!(o instanceof LookRow)) continue;
+            LookRow r = (LookRow) o;
+            LookRow need = r.item.needs == null ? null : byKey.get(r.item.needs);
+            if (need != null) {
+                r.after(need);
+                need.why = "Needs " + need.label + " on";
+            }
+        }
+        return out.toArray();
+    }
+
+    /** Empties a page and fills it again (a sub-page whose lines come from outside, like ScreensaverLook's). */
+    private void refill(Page page, Object... items) {
+        // The card that was open stays open (a rebuild after the folder picker must not fold it away).
+        String open = page.open >= 0 && page.open < page.folds.size() ? page.folds.get(page.open).title : null;
+        rows.removeAll(page.rows);
+        page.rows.clear();
+        page.folds.clear();
+        page.list.removeAllViews();
+        page.open = 0;
+        fill(page, items);
+        if (open != null) {
+            page.open = SettingsNav.indexOf(page.foldTitles(), open, 0);
+            applyFolds(page);
+        }
+    }
+
+    /** One of the screensaver's options: a list (pill or segments), a switch, or a button that opens its screen. */
+    private final class LookRow extends Row {
+        final ScreensaverLook.Item item;
+        final List<ScreensaverLook.Item> all;
+        Chooser chooser;
+        ToggleView toggle;
+        LookRow(ScreensaverLook.Item item, List<ScreensaverLook.Item> all) {
+            super(item.label, item.sub == null ? "" : item.sub);
+            this.item = item;
+            this.all = all;
+        }
+        boolean isSwitch() { return ScreensaverLook.SWITCH.equals(item.kind) || item.asSwitch; }
+        @Override boolean on() { return item.isOn(); }
+        @Override String value() { return item.value(); }
+        @Override void build(LinearLayout c) {
+            if (ScreensaverLook.OPEN.equals(item.kind)) {
+                TextView b = pill(c);
+                b.setText(item.button + "  ›");
+                b.setOnClickListener(v -> {
+                    android.content.Intent i = ScreensaverLook.intent(lookPkg, item);
+                    if (i == null) {
+                        android.widget.Toast.makeText(AppearanceActivity.this, R.string.not_available, android.widget.Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    try {
+                        startActivity(i);
+                    } catch (android.content.ActivityNotFoundException | SecurityException e) {
+                        android.widget.Toast.makeText(AppearanceActivity.this, R.string.not_available, android.widget.Toast.LENGTH_SHORT).show();
+                    }
+                });
+            } else if (isSwitch()) {
+                toggle = new ToggleView(AppearanceActivity.this);
+                toggle.setOnClickListener(v -> {
+                    boolean now = !item.isOn();
+                    String value = item.asSwitch ? item.values[now ? 1 : 0] : String.valueOf(now);
+                    save(value, () -> {
+                        if (item.asSwitch) item.index = now ? 1 : 0;
+                        else item.on = now;
+                    });
+                });
+                c.addView(toggle, new LinearLayout.LayoutParams(px(48), px(30)));
+            } else {
+                chooser = new Chooser(c, label, item.labels, i -> save(item.values[i], () -> item.index = i));
+            }
+        }
+        /** Sends the value to the screensaver; the line changes once it said yes. */
+        private void save(String value, Runnable applied) {
+            String pkg = lookPkg;
+            lookReader.execute(() -> {
+                boolean ok = pkg != null && ScreensaverLook.set(AppearanceActivity.this, pkg, item.key, value);
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    if (ok) applied.run();
+                    else notSaved();
+                    reload();
+                });
+            });
+        }
+        @Override void refresh() {
+            if (toggle != null) toggle.setOn(item.isOn());
+            if (chooser != null) chooser.show(item.index, true);
         }
     }
 
@@ -1030,6 +1201,7 @@ public final class AppearanceActivity extends Activity {
         showSection(0);
         reload();
         restorePlace();
+        fetchLook();
         justCreated = true;
     }
 
@@ -1110,7 +1282,7 @@ public final class AppearanceActivity extends Activity {
         sub = o.page;
         first.requestFocus();
         from.list.setVisibility(View.GONE);
-        sectionTitle.setText(sectionNames.get(current) + "  ›  " + o.label);
+        sectionTitle.setText(sectionNames.get(current) + "  ›  " + (o.title != null ? o.title : o.label));
         listScroll.scrollTo(0, 0);
         desc.setText("");
     }
@@ -1284,7 +1456,10 @@ public final class AppearanceActivity extends Activity {
             if (!f) return;
             placeRow = SettingsNav.HEADER + title;
             StringBuilder b = new StringBuilder();
-            for (Row r : fold.rows) b.append(b.length() == 0 ? "" : ", ").append(r.label);
+            for (Row r : fold.rows) {
+                if (r.line != null && r.line.getVisibility() == View.GONE) continue;   // a hidden line
+                b.append(b.length() == 0 ? "" : ", ").append(r.label);
+            }
             desc.setText(title + ": " + b + ". OK shows or hides them.");
         });
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
@@ -1312,6 +1487,7 @@ public final class AppearanceActivity extends Activity {
         int greyed = 0;
         for (Row r : rows) {
             if (r instanceof Opener) continue;
+            if (r.line != null && r.line.getVisibility() == View.GONE) continue;   // a hidden line
             if (usable(r)) pairs.add(new String[]{r.label, r.value()});
             else greyed++;
         }
@@ -1543,6 +1719,13 @@ public final class AppearanceActivity extends Activity {
             return;
         }
         if (!rows.isEmpty()) reload();   // back from a theme, wallpaper or open-on-start dialog
+        fetchLook();   // back from a screensaver's own screen (its folder picker, a permission question)
+    }
+
+    @Override
+    protected void onDestroy() {
+        lookReader.shutdownNow();
+        super.onDestroy();
     }
 
     private void openAction(String action) {
@@ -1907,11 +2090,21 @@ public final class AppearanceActivity extends Activity {
         // 12. Screensaver: the TV's own (TvScreensaver, any app) and Home's clock, which only runs on Home.
         Need canWrite = new Need("Needs a permission granted from a computer (build-and-install)",
                 () -> TvScreensaver.canWrite(this));
-        Need photos = new Need("Needs cleanyourtv's Photos screensaver add-on",
-                () -> TvScreensaver.photosInstalled(this));
         TvDreamPick tvDream = new TvDreamPick();
         tvDream.why = "Off: the screen stays on";
         tvDream.needs(canWrite);
+        this.tvDream = tvDream;
+        // The chosen screensaver's own options: drawn here when it offers them (ScreensaverLook), else its own
+        // settings screen, as a stock Android TV opens it.
+        lookOpener = new Opener("Screensaver options", "Its own options, in these settings");
+        lookOpener.after(tvDream);
+        lookOpener.hidden = () -> lookAnswer == null && lookSettings != null;
+        lookOpener.liveSub = () -> lookAnswer == null ? "This screensaver has no options of its own" : null;
+        lookFallback = new Action("Screensaver settings", "Its own settings screen", "Open", () -> {
+            if (lookSettings != null) openComponent(lookSettings);
+        });
+        lookFallback.after(tvDream);
+        lookFallback.hidden = () -> lookAnswer != null || lookSettings == null;
         screensaver.liveSub = () -> {
             if (!screensaver.on() || !tvDream.on()) return null;
             return TvScreensaver.whichFirst(config.homeIdleClockMinutes, TvScreensaver.minutes(this), tvDream.currentLabel());
@@ -1920,10 +2113,8 @@ public final class AppearanceActivity extends Activity {
                 "TV screensaver",
                 tvDream,
                 new TvMinutes().after(tvDream).needs(canWrite),
-                new Action("Photos settings", "Time per picture, animation, clock, prints, weather", "Open",
-                        () -> openComponent(TvScreensaver.photosSettings())).needs(photos),
-                new Action("Try Photos now", "Starts the slideshow; any key ends it", "Show",
-                        () -> openComponent(TvScreensaver.photosSlideshow())).needs(photos),
+                lookOpener,
+                lookFallback,
                 "Home clock",
                 screensaver,
                 showWallpaper.after(screensaver).needs(picture),
@@ -1947,6 +2138,7 @@ public final class AppearanceActivity extends Activity {
         for (Row r : rows) {
             boolean enabled = usable(r);
             String note = enabled ? null : whyOff(r);
+            if (r.hidden != null) r.line.setVisibility(r.hidden.getAsBoolean() ? View.GONE : View.VISIBLE);
             String live = r.liveSub != null ? r.liveSub.get() : null;
             String shown = live != null ? live : r.sub;
             if (enabled && r instanceof Opener) {
@@ -1974,6 +2166,12 @@ public final class AppearanceActivity extends Activity {
             if (!enabled) setFocusableTree(r.line, false);
         }
         for (Page p : pages) for (Fold f : p.folds) f.summary.setText(summary(f.title, f.rows));
+        // and a sub-page's own cards (the screensaver's options come in several)
+        for (Row r : rows) {
+            if (r instanceof Opener && ((Opener) r).page != null) {
+                for (Fold f : ((Opener) r).page.folds) f.summary.setText(summary(f.title, f.rows));
+            }
+        }
     }
 
     private void bump() {

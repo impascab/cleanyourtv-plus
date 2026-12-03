@@ -25,7 +25,6 @@ final class TvScreensaver {
     /** What Android TV's own settings store for "never". */
     static final int NEVER_MS = Integer.MAX_VALUE;
     static final int DEFAULT_MINUTES = 5;
-    static final String PHOTOS_PACKAGE = "com.gathin.photodream";
     private static final String ENABLED = "screensaver_enabled";
     private static final String COMPONENTS = "screensaver_components";
     /** In the launcher's settings: the minutes in use before Off set the timeout to never. */
@@ -39,16 +38,6 @@ final class TvScreensaver {
         final ComponentName component;
         final String label;
         Dream(ComponentName component, String label) { this.component = component; this.label = label; }
-    }
-
-    /** The Photos add-on's own settings, which Google TV's screensaver menu doesn't offer. */
-    static ComponentName photosSettings() {
-        return new ComponentName(PHOTOS_PACKAGE, PHOTOS_PACKAGE + ".SettingsActivity");
-    }
-
-    /** Its slideshow, the same one the screensaver shows (its card on Home). */
-    static ComponentName photosSlideshow() {
-        return new ComponentName(PHOTOS_PACKAGE, PHOTOS_PACKAGE + ".SlideshowActivity");
     }
 
     static boolean canWrite(Context ctx) {
@@ -135,13 +124,41 @@ final class TvScreensaver {
         return out;
     }
 
-    static boolean photosInstalled(Context ctx) {
+    /**
+     * The screen a screensaver names for its settings (android:settingsActivity in its android.service.dream
+     * metadata), the one a stock Android TV's screensaver menu opens; null when it names none.
+     */
+    static ComponentName settingsActivity(Context ctx, ComponentName dream) {
+        if (dream == null) return null;
+        PackageManager pm = ctx.getPackageManager();
         try {
-            ctx.getPackageManager().getActivityInfo(photosSettings(), 0);
-            return true;
-        } catch (PackageManager.NameNotFoundException e) {
-            return false;
+            android.content.pm.ServiceInfo si = pm.getServiceInfo(dream, PackageManager.GET_META_DATA);
+            try (android.content.res.XmlResourceParser x = si.loadXmlMetaData(pm, "android.service.dream")) {
+                if (x == null) return null;
+                for (int t = x.next(); t != org.xmlpull.v1.XmlPullParser.END_DOCUMENT; t = x.next()) {
+                    if (t != org.xmlpull.v1.XmlPullParser.START_TAG) continue;
+                    String[] c = settingsComponent(dream.getPackageName(),
+                            x.getAttributeValue("http://schemas.android.com/apk/res/android", "settingsActivity"));
+                    return c == null ? null : new ComponentName(c[0], c[1]);
+                }
+            }
+        } catch (PackageManager.NameNotFoundException | org.xmlpull.v1.XmlPullParserException | java.io.IOException
+                 | RuntimeException e) {
+            return null;
         }
+        return null;
+    }
+
+    /** {package, class} for a settingsActivity value: "pkg/.Cls", "pkg/pkg.Cls" or a bare class name. */
+    static String[] settingsComponent(String pkg, String value) {
+        if (value == null || value.trim().isEmpty()) return null;
+        String v = value.trim();
+        int slash = v.indexOf('/');
+        String p = slash < 0 ? pkg : v.substring(0, slash);
+        String cls = slash < 0 ? v : v.substring(slash + 1);
+        if (p.isEmpty() || cls.isEmpty()) return null;
+        if (cls.startsWith(".")) cls = p + cls;
+        return new String[]{p, cls};
     }
 
     /** Turns the screensaver on with this one; a timeout of never (set by Off) goes back to the minutes before. */

@@ -1,5 +1,6 @@
 package com.gathin.tvhome;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
@@ -35,6 +36,16 @@ public class TvScreensaverTest {
     @Test
     public void theDefaultIsOneOfTheChoices() {
         assertTrue(java.util.Arrays.binarySearch(TvScreensaver.MINUTES, TvScreensaver.DEFAULT_MINUTES) >= 0);
+    }
+
+    @Test
+    public void aScreensaversSettingsScreenIsReadInEveryForm() {
+        assertArrayEquals(new String[]{"com.a", "com.a.Settings"}, TvScreensaver.settingsComponent("com.a", "com.a/.Settings"));
+        assertArrayEquals(new String[]{"com.a", "com.a.ui.Settings"}, TvScreensaver.settingsComponent("com.a", "com.a/com.a.ui.Settings"));
+        assertArrayEquals(new String[]{"com.a", "com.a.Settings"}, TvScreensaver.settingsComponent("com.a", "com.a.Settings"));
+        assertNull(TvScreensaver.settingsComponent("com.a", null));
+        assertNull(TvScreensaver.settingsComponent("com.a", " "));
+        assertNull(TvScreensaver.settingsComponent("com.a", "com.a/"));
     }
 
     @Test
