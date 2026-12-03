@@ -21,7 +21,7 @@ import java.util.List;
  * sets it to never and remembers the minutes for when a screensaver is chosen again.
  */
 final class TvScreensaver {
-    static final int[] MINUTES = {1, 2, 5, 10, 15, 30, 60};
+    static final int[] MINUTES = {5, 15, 30, 60, 120};
     /** What Android TV's own settings store for "never". */
     static final int NEVER_MS = Integer.MAX_VALUE;
     static final int DEFAULT_MINUTES = 5;
@@ -64,16 +64,6 @@ final class TvScreensaver {
         if (value == null || value.isEmpty()) return null;
         int comma = value.indexOf(',');
         return ComponentName.unflattenFromString(comma < 0 ? value : value.substring(0, comma));
-    }
-
-    /** "On Home, the clock starts first, 3 min before Photos", or null when only one of them runs. */
-    static String whichFirst(int clockMinutes, int tvMinutes, String tvLabel) {
-        if (clockMinutes <= 0 || tvMinutes <= 0 || tvLabel == null) return null;
-        if (clockMinutes < tvMinutes) {
-            return "On Home it starts first, " + (tvMinutes - clockMinutes) + " min before " + tvLabel;
-        }
-        if (clockMinutes == tvMinutes) return "Starts with " + tvLabel + ": set one earlier";
-        return tvLabel + " starts first (after " + tvMinutes + " min), so this never shows";
     }
 
     static int timeoutMs(Context ctx) {

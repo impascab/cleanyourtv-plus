@@ -850,6 +850,10 @@ public final class AppearanceActivity extends Activity {
         @Override String value() { return labels[index()]; }
         @Override void build(LinearLayout c) {
             dreams = TvScreensaver.installed(AppearanceActivity.this);
+            // This launcher's own clock screensaver is left out: the screensaver's clock is one of its options now.
+            // Still listed while it is the one in use, so the line tells the truth.
+            android.content.ComponentName inUse = TvScreensaver.current(AppearanceActivity.this);
+            dreams.removeIf(d -> d.component.getPackageName().equals(getPackageName()) && !d.component.equals(inUse));
             labels = new String[dreams.size() + 1];
             for (int i = 0; i < dreams.size(); i++) labels[i] = dreams.get(i).label;
             labels[dreams.size()] = "Off";
@@ -1590,9 +1594,16 @@ public final class AppearanceActivity extends Activity {
         }
         if (e.getAction() == android.view.KeyEvent.ACTION_DOWN) {
             View f = getCurrentFocus();
+            if (f != null && e.getKeyCode() == android.view.KeyEvent.KEYCODE_DPAD_RIGHT && isInside(f, listScroll)) {
+                // Right moves within the line only: Android's nearest focusable to the right can be another line's
+                // control (Right on "Shuffle" went up to the "5 min" pill above it).
+                View line = lineOf(f), next = f.focusSearch(View.FOCUS_RIGHT);
+                if (next == null || line == null || !isInside(next, line)) return true;
+            }
             if (f != null && e.getKeyCode() == android.view.KeyEvent.KEYCODE_DPAD_LEFT && isInside(f, listScroll)) {
-                View next = f.focusSearch(View.FOCUS_LEFT);
-                if (next == null || isInside(next, sidebar)) {
+                View next = f.focusSearch(View.FOCUS_LEFT), line = lineOf(f);
+                // Leaving the line to the left goes to the section, never to another line's control.
+                if (next == null || isInside(next, sidebar) || line == null || !isInside(next, line)) {
                     sideItems.get(current).requestFocus();
                     return true;
                 }
@@ -1610,6 +1621,12 @@ public final class AppearanceActivity extends Activity {
             }
         }
         return super.dispatchKeyEvent(e);
+    }
+
+    /** The line or card header of the page shown that holds this view; null when it is in none. */
+    private View lineOf(View f) {
+        for (View s : stops(shownPage())) if (s == f || isInside(f, s)) return s;
+        return null;
     }
 
     /** The lines the D-pad stops on, top to bottom: each card's header, then its lines while it is open. */
@@ -2105,21 +2122,12 @@ public final class AppearanceActivity extends Activity {
         });
         lookFallback.after(tvDream);
         lookFallback.hidden = () -> lookAnswer != null || lookSettings == null;
-        screensaver.liveSub = () -> {
-            if (!screensaver.on() || !tvDream.on()) return null;
-            return TvScreensaver.whichFirst(config.homeIdleClockMinutes, TvScreensaver.minutes(this), tvDream.currentLabel());
-        };
         section("Screensaver", SectionIcon.SCREENSAVER,
                 "TV screensaver",
                 tvDream,
                 new TvMinutes().after(tvDream).needs(canWrite),
                 lookOpener,
-                lookFallback,
-                "Home clock",
-                screensaver,
-                showWallpaper.after(screensaver).needs(picture),
-                new Toggle("Screensaver glow", "Slow colour glow behind the clock", "clock_glow", true, false).after(screensaver)
-                        .needs(new Need("Not used with Show wallpaper behind it", () -> !(showWallpaper.on() && config.wallpaperEnabled))));
+                lookFallback);
 
         // 13. System
         section("System", SectionIcon.SYSTEM,

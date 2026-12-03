@@ -7,16 +7,17 @@ import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
 
-/** Appearance's Screensaver page: the TV's timeout in minutes, and which screensaver comes first on Home. */
+/** Appearance's Screensaver page: the TV's timeout in minutes and a screensaver's settings screen. */
 public class TvScreensaverTest {
 
     @Test
     public void timeoutsMapToTheNearestChoice() {
-        assertEquals(2, TvScreensaver.nearestIndex(300000));    // 5 min
+        assertEquals(0, TvScreensaver.nearestIndex(300000));    // 5 min
         assertEquals(0, TvScreensaver.nearestIndex(30000));     // half a minute: the shortest choice
-        assertEquals(3, TvScreensaver.nearestIndex(600000));    // 10 min
-        assertEquals(6, TvScreensaver.nearestIndex(7200000));   // 2 h: the longest choice
-        assertEquals(4, TvScreensaver.nearestIndex(14 * 60000));
+        assertEquals(1, TvScreensaver.nearestIndex(14 * 60000));
+        assertEquals(3, TvScreensaver.nearestIndex(3600000));   // 1 h
+        assertEquals(4, TvScreensaver.nearestIndex(7200000));   // 2 h
+        assertEquals(4, TvScreensaver.nearestIndex(10800000));  // 3 h: the longest choice
     }
 
     @Test
@@ -48,13 +49,4 @@ public class TvScreensaverTest {
         assertNull(TvScreensaver.settingsComponent("com.a", "com.a/"));
     }
 
-    @Test
-    public void sayWhichScreensaverStartsFirstOnHome() {
-        assertEquals("On Home it starts first, 3 min before Photos", TvScreensaver.whichFirst(2, 5, "Photos"));
-        assertEquals("Photos starts first (after 5 min), so this never shows", TvScreensaver.whichFirst(10, 5, "Photos"));
-        assertEquals("Starts with Photos: set one earlier", TvScreensaver.whichFirst(5, 5, "Photos"));
-        assertNull(TvScreensaver.whichFirst(0, 5, "Photos"));     // the clock is off
-        assertNull(TvScreensaver.whichFirst(5, -1, "Photos"));    // the TV's is set to never
-        assertNull(TvScreensaver.whichFirst(5, 5, null));         // the TV's is off
-    }
 }
