@@ -40,26 +40,22 @@ TCL 65M8L Pro, Google TV on Android 14 (Mali-G52 GPU). Other Android TV and Goog
 
 ## Install
 
-cleanyourtv-plus installs as its own app, next to the official launcher, so trying it is safe: your current home screen stays until you choose the new one.
+There's no APK to download. Like [cleanyourtv](https://github.com/Gathin23/cleanyourtv), you build it from this code on your own computer and install it over ADB, so you can see exactly what goes on your TV.
 
-**On the TV, no computer needed**
-1. Install **Downloader** (by AFTVnews) from the TV's app store.
-2. Open it and type this address: `github.com/impascab/cleanyourtv-plus/releases/latest/download/cleanyourtv-plus.apk`. It downloads the latest version.
-3. Install it when asked. If the TV blocks it, allow Downloader to install apps (Settings → Apps → Security → Unknown sources).
-4. Make it your home screen: press Home, and if the TV asks which app to use, pick **cleanyourtv plus** and *Always*. Many Google TVs never ask and have no Home app setting; on those, run the one `set-home-activity` command below once from a computer.
+**You need** a computer with Python 3, JDK 17 and Android SDK platform 34 with build-tools 34.0.0 (on macOS: `brew install openjdk@17 android-commandlinetools`, then `sdkmanager "platforms;android-34" "build-tools;34.0.0"`), and network ADB turned on on the TV. cleanyourtv's [Doing it by hand](https://github.com/Gathin23/cleanyourtv#doing-it-by-hand) lists the same, and [Troubleshooting](https://github.com/Gathin23/cleanyourtv/blob/main/docs/TROUBLESHOOTING.md#connecting) shows how to connect to the TV.
 
-**From a computer**
-```
-adb install cleanyourtv-plus.apk
-adb shell cmd package set-home-activity io.github.impascab.cleanyourtvplus/com.gathin.tvhome.MainActivity
+```bash
+git clone https://github.com/impascab/cleanyourtv-plus.git && cd cleanyourtv-plus
+python3 -m venv tools/venv && tools/venv/bin/pip install -r tools/requirements.txt
+export TV_HOST=192.168.1.50          # your TV's IP address
+launcher/build-and-install.sh        # builds the launcher, installs it and makes it Home
 ```
 
-**Coming from the official cleanyourtv launcher?** Keep it installed until plus is your home screen. Then, if you used the remote helpers (Home and Input buttons), turn them on for plus in Settings → Accessibility, and you can uninstall the official one.
+The script is cleanyourtv's own: it checks the TV's Android version before building, and rolls back if Home doesn't land on the launcher. With only Docker on the computer, [`tools/docker-build.sh`](../tools/docker-build.md) builds it instead. You can also hand the job to an AI assistant with cleanyourtv's [PROMPT.md](../PROMPT.md).
 
-**Build it yourself** (JDK 17, Android SDK 34), in `launcher/`:
-```
-./gradlew --no-daemon testReleaseUnitTest assembleRelease -Pplus=true
-```
+**Already using the official cleanyourtv launcher?** cleanyourtv-plus installs as the same app, so it replaces it and keeps your settings. Your TV may need you to uninstall the official build first, if that one was built on another computer.
+
+**Switching Home back and forth:** Settings (the gear) → System → Default home opens the TV's own home picker.
 
 Then open Home and press Settings (the gear) to reach the Appearance screen.
 
@@ -67,7 +63,7 @@ Then open Home and press Settings (the gear) to reach the Appearance screen.
 
 - **No internet access.** Like the official launcher, it has no `INTERNET` permission, no analytics and no network features. Nothing leaves the TV.
 - **Same permissions as the official launcher**, nothing added. The two optional remote helpers (accessibility services) are the official launcher's: they only answer the remote's Home, Input and app buttons, and are off unless you turn them on.
-- **Every release is built from this repository's code**, and each release lists the APK's SHA-256 so you can check the file. Before installing an update, check it's signed with the same key as the version you have (`apksigner verify --print-certs cleanyourtv-plus.apk`).
+- **No prebuilt APKs.** You build it yourself from the code you can read here, the same way cleanyourtv works, so nobody has to trust a file built somewhere else.
 - Found a security problem? Please report it privately through GitHub's *Report a vulnerability* on this repository, not in a public issue.
 
 ## Differences from the official launcher's rules
