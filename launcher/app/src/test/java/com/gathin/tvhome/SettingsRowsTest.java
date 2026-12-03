@@ -56,8 +56,8 @@ public class SettingsRowsTest {
             icons.add(m.group(2));
         }
         assertTrue("found too few sections to trust the check: " + n, n >= 8);
-        // 12 sidebar items fit a 1080p TV (540 dp tall) without scrolling.
-        assertTrue("too many sections for the sidebar: " + n, n <= 12);
+        // 13 sidebar items fit a 1080p TV (540 dp tall) without scrolling, with the sidebar's 4 dp item padding.
+        assertTrue("too many sections for the sidebar: " + n, n <= 13);
         assertEquals("a section name used twice", n, names.size());
         assertEquals("a section icon used twice", n, icons.size());
     }

@@ -48,6 +48,8 @@ public final class AppearanceActivity extends Activity {
         final String label, sub;
         /** A longer explanation for the description line; null uses the label and sub. */
         String help;
+        /** A subtitle worked out on each refresh; null, or a null result, keeps sub. */
+        java.util.function.Supplier<String> liveSub;
         Row parent;
         LinearLayout line;
         TextView subView;
@@ -823,6 +825,82 @@ public final class AppearanceActivity extends Activity {
         @Override void refresh() { chooser.show(index(), true); }
     }
 
+    /** The TV's own screensaver (TvScreensaver): one of those installed, or Off. A TV setting, not a theme key. */
+    private final class TvDreamPick extends Row {
+        List<TvScreensaver.Dream> dreams = new ArrayList<>();
+        String[] labels = {"Off"};
+        Chooser chooser;
+        TvDreamPick() { super("Screensaver", "What the TV shows when it sits idle"); }
+        int index() {
+            if (!TvScreensaver.enabled(AppearanceActivity.this)) return dreams.size();
+            android.content.ComponentName now = TvScreensaver.current(AppearanceActivity.this);
+            for (int i = 0; i < dreams.size(); i++) if (dreams.get(i).component.equals(now)) return i;
+            return 0;   // a screensaver this list doesn't know: show the first
+        }
+        /** The label of the screensaver in use; null with Off. */
+        String currentLabel() {
+            int i = index();
+            return i < dreams.size() ? dreams.get(i).label : null;
+        }
+        @Override boolean on() { return TvScreensaver.enabled(AppearanceActivity.this); }
+        @Override String value() { return labels[index()]; }
+        @Override void build(LinearLayout c) {
+            dreams = TvScreensaver.installed(AppearanceActivity.this);
+            labels = new String[dreams.size() + 1];
+            for (int i = 0; i < dreams.size(); i++) labels[i] = dreams.get(i).label;
+            labels[dreams.size()] = "Off";
+            chooser = new Chooser(c, label, labels, i -> {
+                Context ctx = AppearanceActivity.this;
+                boolean saved;
+                if (i >= dreams.size()) {
+                    int m = TvScreensaver.minutes(ctx);
+                    if (m > 0) choices.edit().putInt(TvScreensaver.MINUTES_BEFORE_OFF, m).apply();
+                    saved = TvScreensaver.off(ctx);
+                } else {
+                    saved = TvScreensaver.choose(ctx, dreams.get(i).component,
+                            choices.getInt(TvScreensaver.MINUTES_BEFORE_OFF, TvScreensaver.DEFAULT_MINUTES));
+                }
+                if (!saved) notSaved();
+                reload();
+            });
+        }
+        @Override void refresh() { chooser.show(index(), true); }
+    }
+
+    /** When the TV's screensaver starts: screen_off_timeout, in minutes (TvScreensaver). */
+    private final class TvMinutes extends Row {
+        final String[] labels = new String[TvScreensaver.MINUTES.length];
+        Chooser chooser;
+        TvMinutes() {
+            super("Starts after", "Minutes without a key press, in any app");
+            for (int i = 0; i < labels.length; i++) labels[i] = TvScreensaver.MINUTES[i] + " min";
+        }
+        int index() {
+            int i = TvScreensaver.nearestIndex(TvScreensaver.timeoutMs(AppearanceActivity.this));
+            return i < 0 ? java.util.Arrays.binarySearch(TvScreensaver.MINUTES, TvScreensaver.DEFAULT_MINUTES) : i;
+        }
+        @Override String value() { return labels[index()]; }
+        @Override void build(LinearLayout c) {
+            chooser = new Chooser(c, label, labels, i -> {
+                if (!TvScreensaver.setMinutes(AppearanceActivity.this, TvScreensaver.MINUTES[i])) notSaved();
+                reload();
+            });
+        }
+        @Override void refresh() { chooser.show(index(), true); }
+    }
+
+    private void openComponent(android.content.ComponentName c) {
+        try {
+            startActivity(new android.content.Intent().setComponent(c).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
+        } catch (android.content.ActivityNotFoundException | SecurityException e) {
+            android.widget.Toast.makeText(this, R.string.not_available, android.widget.Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void notSaved() {
+        android.widget.Toast.makeText(this, "Not saved: the TV refused the change", android.widget.Toast.LENGTH_LONG).show();
+    }
+
     /** clock_font or date_font: a list of the fonts, each name written in its own font. */
     private final class FontPick extends Row {
         final String key, sample;
@@ -1064,7 +1142,8 @@ public final class AppearanceActivity extends Activity {
         item.setCompoundDrawables(new SectionIcon(icon, px(22)), null, null, null);
         item.setCompoundDrawablePadding(px(16));
         item.setCompoundDrawableTintList(android.content.res.ColorStateList.valueOf(0xFFAEB5C2));
-        item.setPadding(px(16), px(5), px(16), px(5));
+        // 13 items (Screensaver made it 13) fit a 1080p TV's 540 dp with this spacing, no scrolling.
+        item.setPadding(px(16), px(4), px(16), px(4));
         item.setFocusable(true);
         item.setBackground(sideItem());
         item.setOnFocusChangeListener((v, f) -> {
@@ -1088,7 +1167,7 @@ public final class AppearanceActivity extends Activity {
         item.setOnClickListener(v -> focusList());
         LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT);
-        ilp.bottomMargin = px(2);
+        ilp.bottomMargin = px(1);
         sideList.addView(item, ilp);
         sideItems.add(item);
 
@@ -1660,12 +1739,7 @@ public final class AppearanceActivity extends Activity {
                                 .needs(new Need("Top bar style draws its own (Dock)",
                                         () -> DockStyle.read(theme).topBar() == DockStyle.STANDARD || type.on()
                                                 || bool("date_below_clock", false))),
-                        clockGlow),
-                "Screensaver",
-                screensaver,
-                showWallpaper.after(screensaver).needs(picture),
-                new Toggle("Screensaver glow", "Slow colour glow behind the clock", "clock_glow", true, false).after(screensaver)
-                        .needs(new Need("Not used with Show wallpaper behind it", () -> !(showWallpaper.on() && config.wallpaperEnabled))));
+                        clockGlow));
 
         // 5. Date & greeting
         section("Date & greeting", SectionIcon.DATE,
@@ -1830,7 +1904,33 @@ public final class AppearanceActivity extends Activity {
                 new Toggle("Reduced motion", "Calmer motion for slow TVs", "reduced_motion", false, false).after(animations),
                 new Toggle("Jiggle when reordering", "Tiles wiggle while you move them", Effects.JIGGLE, false, false).needs(motion));
 
-        // 12. System
+        // 12. Screensaver: the TV's own (TvScreensaver, any app) and Home's clock, which only runs on Home.
+        Need canWrite = new Need("Needs a permission granted from a computer (build-and-install)",
+                () -> TvScreensaver.canWrite(this));
+        Need photos = new Need("Needs cleanyourtv's Photos screensaver add-on",
+                () -> TvScreensaver.photosInstalled(this));
+        TvDreamPick tvDream = new TvDreamPick();
+        tvDream.why = "Off: the screen stays on";
+        tvDream.needs(canWrite);
+        screensaver.liveSub = () -> {
+            if (!screensaver.on() || !tvDream.on()) return null;
+            return TvScreensaver.whichFirst(config.homeIdleClockMinutes, TvScreensaver.minutes(this), tvDream.currentLabel());
+        };
+        section("Screensaver", SectionIcon.SCREENSAVER,
+                "TV screensaver",
+                tvDream,
+                new TvMinutes().after(tvDream).needs(canWrite),
+                new Action("Photos settings", "Time per picture, animation, clock, prints, weather", "Open",
+                        () -> openComponent(TvScreensaver.photosSettings())).needs(photos),
+                new Action("Try Photos now", "Starts the slideshow; any key ends it", "Show",
+                        () -> openComponent(TvScreensaver.photosSlideshow())).needs(photos),
+                "Home clock",
+                screensaver,
+                showWallpaper.after(screensaver).needs(picture),
+                new Toggle("Screensaver glow", "Slow colour glow behind the clock", "clock_glow", true, false).after(screensaver)
+                        .needs(new Need("Not used with Show wallpaper behind it", () -> !(showWallpaper.on() && config.wallpaperEnabled))));
+
+        // 13. System
         section("System", SectionIcon.SYSTEM,
                 new Action("Default home", "Make this launcher Home", "Open",
                         () -> startActivity(new android.content.Intent(this, HomeSettingsActivity.class))),
@@ -1847,7 +1947,8 @@ public final class AppearanceActivity extends Activity {
         for (Row r : rows) {
             boolean enabled = usable(r);
             String note = enabled ? null : whyOff(r);
-            String shown = r.sub;
+            String live = r.liveSub != null ? r.liveSub.get() : null;
+            String shown = live != null ? live : r.sub;
             if (enabled && r instanceof Opener) {
                 // A sub-page's line greys out when none of its lines can be used, with the first one's reason;
                 // otherwise it shows their current values.

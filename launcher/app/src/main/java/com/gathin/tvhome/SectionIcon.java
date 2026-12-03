@@ -12,7 +12,7 @@ import android.graphics.drawable.Drawable;
 final class SectionIcon extends Drawable {
 
     static final int GRID = 0, SHELF = 1, CLOCK = 2, DOCK = 3, THEME = 4, WALLPAPER = 5, FOCUS = 6, MOTION = 7, SYSTEM = 8,
-            HEADER = 9, DATE = 10, GLOW = 11;
+            HEADER = 9, DATE = 10, GLOW = 11, SCREENSAVER = 12;
 
     private final int kind;
     private final int size;
@@ -110,6 +110,18 @@ final class SectionIcon extends Drawable {
                     float cos = (float) Math.cos(a), sin = (float) Math.sin(a);
                     c.drawLine(12 * u + cos * 7 * u, 12 * u + sin * 7 * u, 12 * u + cos * 10 * u, 12 * u + sin * 10 * u, p);
                 }
+                break;
+            case SCREENSAVER:   // a screen on its stand, with a crescent moon on it
+                r.set(2.5f * u, 4 * u, 21.5f * u, 17 * u);
+                c.drawRoundRect(r, 2 * u, 2 * u, p);
+                c.drawLine(9 * u, 20.5f * u, 15 * u, 20.5f * u, p);
+                // the moon: a circle with an offset circle taken out of it
+                path.reset();
+                path.addCircle(11.5f * u, 10.5f * u, 4 * u, Path.Direction.CW);
+                Path bite = new Path();
+                bite.addCircle(14 * u, 9 * u, 3.4f * u, Path.Direction.CW);
+                path.op(bite, Path.Op.DIFFERENCE);
+                c.drawPath(path, p);
                 break;
             case MOTION:   // a ball with speed lines trailing behind it
                 c.drawCircle(15.5f * u, 12 * u, 5 * u, p);
