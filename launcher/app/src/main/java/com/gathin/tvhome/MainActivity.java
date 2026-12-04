@@ -1308,7 +1308,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         if (festive && lamp != null) {
             lamp.start();
             LocalDate today = LocalDate.now();
-            if (!reducedMotion && !today.equals(lastPetalShower)) {
+            if (animations && !reducedMotion && !today.equals(lastPetalShower)) {
                 lastPetalShower = today;
                 handler.postDelayed(this::playPetalShower, 450);
             }
@@ -2231,12 +2231,12 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
                 hero.setTranslationX(12 * density);
                 hero.animate().alpha(1f).translationX(0f).setDuration(200).start();
             }).start();
-            if (ambientGlow && advancedEffects) {
-                transitionAmbient(color);
-            } else if (ambientGlow && color != ambientColor && glowSnap) {
+            if (ambientGlow && color != ambientColor && glowSnap) {
                 ambient.animate().cancel();
                 setAmbient(color);
                 ambient.setAlpha(1f);
+            } else if (ambientGlow && advancedEffects) {
+                transitionAmbient(color);
             } else if (ambientGlow && color != ambientColor) {
                 ambient.animate().alpha(0.35f).setDuration(200).withEndAction(() -> {
                     setAmbient(color);
@@ -2762,7 +2762,8 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     private void applyClockLook(TextClock clock, TextClock ampm, TextClock date) {
         int glowFallback = fixedAccent != 0 ? fixedAccent : Festival.parseColor(fx.glowColor);
         int accent = hs.accent(glowFallback);
-        int glow = hs.analogStyle == HeaderStyle.NEON && hs.analog && hs.glow == 0 ? accent : hs.glowColor(glowFallback);
+        int glow = hs.analogStyle == HeaderStyle.NEON && hs.showAnalog(android.os.Build.VERSION.SDK_INT) && hs.glow == 0
+                ? accent : hs.glowColor(glowFallback);
         LinearLayout row = (LinearLayout) clock.getParent();
         // The halo reaches past the clock: let it draw outside the row and the header block.
         row.setClipChildren(false);
@@ -4143,9 +4144,9 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             SpookyIconDrawable bat = new SpookyIconDrawable(getResources(), density, SpookyIconDrawable.BAT);
             SpookyIconDrawable ghost = new SpookyIconDrawable(getResources(), density, SpookyIconDrawable.GHOST);
             JackOLanternDrawable pumpkin = new JackOLanternDrawable(getResources(), density);
-            bat.setReducedMotion(reducedMotion);
-            ghost.setReducedMotion(reducedMotion);
-            pumpkin.setReducedMotion(reducedMotion);
+            bat.setReducedMotion(reducedMotion || !animations);
+            ghost.setReducedMotion(reducedMotion || !animations);
+            pumpkin.setReducedMotion(reducedMotion || !animations);
             lamp = pumpkin;
             setFestiveIcon(inputs, bat);
             setFestiveIcon(btnWifi, pumpkin);
@@ -4157,9 +4158,9 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         bell = new BellDrawable(density);
         marigold = new MarigoldDrawable(density);
         DiyaDrawable diya = new DiyaDrawable(density);
-        bell.setReducedMotion(reducedMotion);
-        marigold.setReducedMotion(reducedMotion);
-        diya.setReducedMotion(reducedMotion);
+        bell.setReducedMotion(reducedMotion || !animations);
+        marigold.setReducedMotion(reducedMotion || !animations);
+        diya.setReducedMotion(reducedMotion || !animations);
         lamp = diya;
         setFestiveIcon(inputs, bell);
         setFestiveIcon(btnWifi, diya);

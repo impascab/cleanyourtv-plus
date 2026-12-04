@@ -884,7 +884,10 @@ public final class AppearanceActivity extends Activity {
         Chooser chooser;
         TvMinutes() {
             super("Starts after", "Minutes without a key press, in any app");
-            minutes = TvScreensaver.choices(TvScreensaver.minutes(AppearanceActivity.this));
+            // While the screensaver is Off (never), the minutes it comes back with (TvDreamPick) are listed.
+            int now = TvScreensaver.minutes(AppearanceActivity.this);
+            minutes = TvScreensaver.choices(now > 0 ? now
+                    : choices.getInt(TvScreensaver.MINUTES_BEFORE_OFF, TvScreensaver.DEFAULT_MINUTES));
             labels = new String[minutes.length];
             for (int i = 0; i < labels.length; i++) labels[i] = minutes[i] + " min";
         }
@@ -1783,7 +1786,7 @@ public final class AppearanceActivity extends Activity {
     private void confirmReset() {
         android.app.AlertDialog d = new android.app.AlertDialog.Builder(this)
                 .setTitle("Reset to theme?")
-                .setMessage("Every setting made on this TV goes back to the theme's. Your pictures are kept.")
+                .setMessage("Every setting made on this TV goes back to the theme's. Your pictures are kept; their time-of-day tags are cleared.")
                 .setPositiveButton("Reset", (dlg, w) -> resetToTheme())
                 .setNegativeButton(android.R.string.cancel, null)
                 .show();
@@ -1816,16 +1819,28 @@ public final class AppearanceActivity extends Activity {
         // Conditions several lines share (Effects.gated, the wallpaper, the one-gear header, the glow colour).
         Need motion = new Need("Needs Animations on and Reduced motion off (Motion)",
                 () -> config.animations && !config.reducedMotion);
-        Need picture = new Need("Needs a picture (Wallpaper → Picture)", () -> config.wallpaperEnabled);
+        Need picture = new Need("Needs a picture (Wallpaper → Picture)",
+                () -> config.wallpaperEnabled && !config.wallpapers.isEmpty());
         Need noGear = new Need("Not shown with One gear menu", () -> !bool("top_menu", false));
-        Need noTimeColour = new Need("Set by Glow follows time of day", () -> !bool(Effects.GLOW_TIME, false));
+        Need noTimeColour = new Need("Not used with Glow follows time of day", () -> !bool(Effects.GLOW_TIME, false));
         PrefToggle advanced = new PrefToggle("Advanced effects", "Lift, icon zoom, app opening", "advanced_effects",
                 () -> config.advancedEffects);
         advanced.after(animations);
         advanced.why = "Needs Advanced effects on (Motion)";
         Toggle singleRow = new Toggle("Single row", "Dock apps and grid in one row", "single_row", false, false);
         Toggle alwaysNames = new Toggle("Always show names", "Names under every tile", "always_show_names", false, false);
-        Need notSingle = new Need("Not used with Single row (Home grid)", () -> !singleRow.on());
+        // Single row needs the dock row (Config: single_row && dock_row): a theme without it has no single row.
+        singleRow.needs(new Need("Not used without a dock row (theme)", () -> config.dockRow));
+        Need notSingle = new Need("Not used with Single row (Home grid)", () -> !(singleRow.on() && config.dockRow));
+        // Focus style Classic glass (Effects.FOCUS_STYLE, else tvos_focus), for lines declared before the Focus page.
+        java.util.function.BooleanSupplier classicFocus = () -> {
+            Object v = theme == null ? null : theme.opt(Effects.FOCUS_STYLE);
+            if ("classic".equals(v)) return true;
+            if ("tvos".equals(v) || "tvos_rim".equals(v) || "floating".equals(v)) return false;
+            return !bool(Effects.TVOS, false);
+        };
+        // A top bar style draws its own backdrop and date colour (MainActivity.applyTopBarStyle).
+        java.util.function.BooleanSupplier standardTopBar = () -> DockStyle.read(theme).topBar() == DockStyle.STANDARD;
         Toggle cinematic = new Toggle("App colour backdrop", "The app you're on tints the top of the screen", "cinematic_home", false, false);
         cinematic.help = "App colour backdrop: the colour of the app you're on washes over the top of the wallpaper. "
                 + "With Dock title on (Dock) it also shows the app's big name and when you last opened it.";
@@ -1839,7 +1854,7 @@ public final class AppearanceActivity extends Activity {
         Toggle band = new Toggle("Dock band", "Panel behind the top row", "dock_band", true, false);
         band.why = "Needs Dock band on (Dock)";
         // the pill bar is drawn in the dock band's place: with the band off there is no bar, and the dots show
-        Need notPillBar = new Need("The Pill bar shows the app's name instead (Dock)",
+        Need notPillBar = new Need("Not used with Dock style: Pill bar (Dock)",
                 () -> DockStyle.read(theme).dock != DockStyle.PILL || !band.on());
         // 1. Home grid
         section("Home grid", SectionIcon.GRID,
@@ -1848,7 +1863,7 @@ public final class AppearanceActivity extends Activity {
                         () -> config.columns),
                 new PrefCycle("Rows below dock", "Full rows shown under the dock", Config.ROWS_BELOW_DOCK_KEY, new String[]{"0", "1", "2", "3"},
                         new int[]{0, 1, 2, 3}, () -> config.rowsBelowDock)
-                        .needs(new Need("Not used with Single row", () -> !singleRow.on())),
+                        .needs(notSingle),
                 singleRow,
                 new Action("Reorder apps", "Move apps on Home", "Start", () -> {
                     setResult(RESULT_OK, new android.content.Intent().putExtra(LauncherSettingsActivity.EXTRA_REORDER, true));
@@ -1858,7 +1873,7 @@ public final class AppearanceActivity extends Activity {
                 new TileStyle(),
                 alwaysNames,
                 new Cycle("App name size", "Names under the tiles", "name_size", new String[]{"Small", "Standard", "Large", "Extra large"}, HeaderStyle.TEXT_SIZES, 1)
-                        .needs(new Need("No names in a single row: needs Always show names on", () -> alwaysNames.on() || !singleRow.on())),
+                        .needs(new Need("Needs Always show names on (Home grid)", () -> alwaysNames.on() || !(singleRow.on() && config.dockRow))),
                 new Cycle("Text font", "All of Home's text: names, clock, date, buttons, Control Center", Effects.TYPOGRAPHY, new String[]{"Classic", "Inter"},
                         new Object[]{"classic", "inter"}, 0),
                 "Organise",
@@ -1880,12 +1895,16 @@ public final class AppearanceActivity extends Activity {
                 "With Dock title",
                 new Toggle("Recent apps strip", "Your last opened apps under the app's name", "shelf_recents", false, false).after(cinematic).needs(titleShown),
                 new Toggle("Idle slideshow", "Cycles through the top-row apps when idle", "shelf_slideshow", false, false).after(cinematic)
-                        .needs(new Need("Needs Dock title (Dock) or Colour strength on", () -> dockTitle.on() || heroArt.on())),
+                        .needs(new Need("Needs Dock title on (Dock) or Colour strength on", () -> dockTitle.on() || heroArt.on())),
                 new Toggle("Position dots", "Dots showing which top-row app you're on", "cinematic_dots", true, false).after(cinematic).needs(titleShown)
                         .needs(notPillBar),
                 new Toggle("White ring on the top row", "Instead of the app's colour", "cinematic_white_focus", false, false).after(cinematic)
                         .needs(new Need("Only with Focus ring colour: White (Focus)", () -> !bool("app_glow", false)
-                                && (theme == null || Festival.parseColor(theme.optString("focus_color", "")) == 0))));
+                                && (theme == null || Festival.parseColor(theme.optString("focus_color", "")) == 0)))
+                        // it tints the glass ring, which shows only with Classic glass on standard tiles
+                        .needs(new Need("Only with Focus style: Classic glass (Focus)", classicFocus))
+                        .needs(new Need("Only with Tile look: Standard (Dock)",
+                                () -> DockStyle.read(theme).tiles() == DockStyle.STANDARD)));
 
         // 3. Header (the buttons at the top)
         section("Header", SectionIcon.HEADER,
@@ -1906,12 +1925,12 @@ public final class AppearanceActivity extends Activity {
                 new Object[]{"digital", "analog"}, 0) {
             @Override boolean on() { return super.on() && analogOk; }
         }.offAtFirst();
-        type.needs(new Need("Analog needs Android 12", () -> analogOk));
-        type.why = analogOk ? "Needs Clock type: Analog" : "Analog needs Android 12";
+        type.needs(new Need("Needs Android 12", () -> analogOk));
+        type.why = analogOk ? "Needs Clock type: Analog" : "Needs Android 12";
         Cycle digitalOnly = new Cycle("", "", "clock_type", new String[]{"Digital", "Analog"}, new Object[]{"digital", "analog"}, 0) {
             @Override boolean on() { return index() == 0 || !analogOk; }
         };
-        digitalOnly.why = "Digital clock only";
+        digitalOnly.why = "Only with Clock type: Digital";
         ToggleChoice date = new ToggleChoice("Date", "Full · Short · Numeric", "date", themeKeyOr("date_format", "full"),
                 new String[]{"Hidden", "Full", "Short", "Numeric"}, new Object[]{"hidden", "full", "short", "numeric"}, 1);
         date.why = "Needs Date on";
@@ -1945,9 +1964,10 @@ public final class AppearanceActivity extends Activity {
                 new Opener("Clock look", "Font, colours, background and glow",
                         new FontPick("Clock font", "Digital clock · 12 fonts", "clock_font", "8:41").after(digitalOnly),
                         new Cycle("Clock weight", "Digital clock", "clock_weight", new String[]{"Thin", "Regular", "Bold"},
-                                new Object[]{"thin", "regular", "bold"}, 0).after(digitalOnly),
+                                new Object[]{"thin", "regular", "bold"}, 0).after(digitalOnly)
+                                .needs(new Need("Needs Android 9", () -> android.os.Build.VERSION.SDK_INT >= 28)),
                         new ColourKey("Clock colour", "Digits or hands", "clock_color", "White")
-                                .needs(new Need("Neon uses the accent colour (unless Clock glow: Clock colour)",
+                                .needs(new Need("Not used with Analog style: Neon (unless Clock glow: Clock colour)",
                                         () -> !neon.getAsBoolean() || clockGlow.index() == 1)),
                         // unset: the glow colour or focus_color when either is a colour (MainActivity's glowFallback),
                         // else HeaderStyle.accent's amber
@@ -1957,7 +1977,7 @@ public final class AppearanceActivity extends Activity {
                                 .needs(new Need("Needs Clock glow: Accent colour, or analog with Seconds or Neon",
                                         () -> clockGlow.index() == 2 || neon.getAsBoolean() || type.on() && seconds.on())),
                         new ColourKey("Face colour", "Analog dial", "clock_face_color", "Style's own").after(type)
-                                .needs(new Need("Glass and Neon dials have their own colour", () -> {
+                                .needs(new Need("Not used with Analog style: Glass or Neon", () -> {
                                     String st = HeaderStyle.ANALOG_STYLES[analogStyle.index()];
                                     return !"glass".equals(st) && !"neon".equals(st);
                                 })),
@@ -1965,8 +1985,8 @@ public final class AppearanceActivity extends Activity {
                                 new String[]{"None", "Soft shadow", "Frosted pill", "Disc (analog)"}, new Object[]{"none", "shadow", "pill", "disc"}, 1)
                                 // A top bar style puts its own backdrop where the shadow or pill goes; the analog disc and
                                 // a date moved under the clock still show.
-                                .needs(new Need("Top bar style draws its own (Dock)",
-                                        () -> DockStyle.read(theme).topBar() == DockStyle.STANDARD || type.on()
+                                .needs(new Need("Not used with a Top bar style (Dock)",
+                                        () -> standardTopBar.getAsBoolean() || type.on()
                                                 || bool("date_below_clock", false))),
                         clockGlow));
 
@@ -1977,7 +1997,8 @@ public final class AppearanceActivity extends Activity {
                 new Toggle("Date below clock", "Instead of beside it", "date_below_clock", false, false).after(date),
                 new Cycle("Date size", "", "date_size", new String[]{"Small", "Standard", "Large", "Extra large"}, HeaderStyle.TEXT_SIZES, 1).after(date),
                 new FontPick("Date font", "12 fonts", "date_font", "Friday 29 May").after(date),
-                new Toggle("White header", "Date in full white", "header_white", false, false).after(date),
+                new Toggle("White header", "Date in full white", "header_white", false, false).after(date)
+                        .needs(new Need("Not used with a Top bar style (Dock)", standardTopBar)),
                 "Greeting",
                 greetingOn,
                 new Cycle("Greeting size", "", "greeting_size", new String[]{"Small", "Standard", "Large", "Extra large"}, HeaderStyle.TEXT_SIZES, 1).after(greetingOn),
@@ -2036,7 +2057,7 @@ public final class AppearanceActivity extends Activity {
         java.util.function.BooleanSupplier mine = () -> WallpaperRotation.CHOICE_MINE.equals(choices.getString(Config.WALLPAPER_CHOICE_KEY, null));
         // A slideshow needs two photos or more: the theme's wallpapers/ collection or your pictures (a lone
         // wallpaper.jpg, or one photo picked, never changes).
-        Need manyPhotos = new Need("One photo never changes: needs two or more, from Theme or Your pictures (Picture)", () -> {
+        Need manyPhotos = new Need("Needs two or more photos (Picture: Theme or Your pictures)", () -> {
             String c = choices.getString(Config.WALLPAPER_CHOICE_KEY, null);
             if (WallpaperRotation.CHOICE_NONE.equals(c)) return true;
             if (c == null || WallpaperRotation.CHOICE_MINE.equals(c)) return taggable().size() >= 2;
@@ -2063,7 +2084,7 @@ public final class AppearanceActivity extends Activity {
                                 () -> config.wallpaperRotationMinutes).after(slideshow),
                         new Cycle("Order", "Photo order", "wallpaper_order", new String[]{"In order", "Shuffle"},
                                 new Object[]{WallpaperRotation.ORDER_SEQUENTIAL, WallpaperRotation.ORDER_SHUFFLE}, 1).after(slideshow),
-                        moods.needs(picture).needs(new Need("Needs Slideshow on, or Your pictures",
+                        moods.needs(picture).needs(new Need("Needs Slideshow on, or Picture: Your pictures",
                                 () -> slideshow.on() && usable(slideshow) || mine.getAsBoolean())),
                         new Action("Tag photos", "Pick which photos show morning, afternoon, night", "Tag",
                                 this::showTagPhotos).after(moods)),
@@ -2088,7 +2109,7 @@ public final class AppearanceActivity extends Activity {
         section("Focus", SectionIcon.FOCUS,
                 "Focus style",
                 style,
-                new StrengthOnly("Lift & shadow", "How far the card rises", Effects.TVOS + "_strength").after(style).needs(motion).needs(advanced),
+                new StrengthOnly("Lift & shadow", "The card's shadow (and Floating's lift)", Effects.TVOS + "_strength").after(style).needs(motion).needs(advanced),
                 // the glass ring (Classic), and the outline of wood, hover, paper or pill tiles (Tile look, Dock)
                 new FocusRing()
                         .needs(new Need("Only with Focus style: Classic glass, or a Tile look other than Standard (Dock)",
@@ -2137,7 +2158,7 @@ public final class AppearanceActivity extends Activity {
         Need canWrite = new Need("Needs a permission granted from a computer (build-and-install)",
                 () -> TvScreensaver.canWrite(this));
         TvDreamPick tvDream = new TvDreamPick();
-        tvDream.why = "Off: the screen stays on";
+        tvDream.why = "Needs Screensaver: not Off";
         tvDream.needs(canWrite);
         this.tvDream = tvDream;
         // The chosen screensaver's own options: drawn here when it offers them (ScreensaverLook), else its own
@@ -2149,7 +2170,9 @@ public final class AppearanceActivity extends Activity {
         lookFallback = new Action("Screensaver settings", "Its own settings screen", "Open", () -> {
             if (lookSettings != null) openComponent(lookSettings);
         });
-        lookFallback.after(tvDream);
+        // Opening a screensaver's own screen needs no permission: only a screensaver in use.
+        lookFallback.needs(new Need("Needs Screensaver: not Off", () -> TvScreensaver.enabled(this)
+                && TvScreensaver.current(this) != null));
         lookFallback.hidden = () -> lookAnswer != null || lookSettings == null;
         section("Screensaver", SectionIcon.SCREENSAVER,
                 "TV screensaver",
