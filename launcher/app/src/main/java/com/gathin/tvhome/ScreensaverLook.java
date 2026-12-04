@@ -14,7 +14,8 @@ import java.util.List;
  * settings contract, version 1: a screensaver app that wants this offers a provider on the authority
  * "<package>.screensaver_options" whose call("rows") lists its options and call("set", key, {"value"}) saves one.
  * The launcher draws whatever rows it gets and knows no option by name, so a screensaver can add options without
- * a launcher change. Rows of a kind it doesn't know are left out; a screensaver without the provider gets its
+ * a launcher change. A row may depend on another: "needs" (its key: that row must be on), or with "needs_in" one of
+ * its values instead and "needs_why" the note meanwhile; "why" on a row is its dependents' note while it is off. Rows of a kind it doesn't know are left out; a screensaver without the provider gets its
  * standard settings screen instead (TvScreensaver.settingsActivity).
  */
 final class ScreensaverLook {
@@ -27,9 +28,21 @@ final class ScreensaverLook {
     /** One option row as the screensaver described it. */
     static final class Item {
         String section = "", key = "", label = "", sub, kind = "", needs, intent, button;
+        /** With needs: the values of that row that count (instead of it being on), and the note while it has none. */
+        String[] needsIn;
+        String needsWhy;
+        /** On a row others depend on: their note while it is off ("Needs <label> on" when not given). */
+        String why;
         String[] labels = new String[0], values = new String[0];
         int index;
         boolean on;
+        /** Its current value as saved: a choice's value, a switch's "true" or "false"; null for an "open" row. */
+        String saved() {
+            if (SWITCH.equals(kind)) return String.valueOf(on);
+            if (CHOICE.equals(kind) && index >= 0 && index < values.length) return values[index];
+            return null;
+        }
+
         /** A choice of exactly "off" and "on" drawn as a switch. */
         boolean asSwitch;
 
@@ -81,6 +94,9 @@ final class ScreensaverLook {
             it.sub = r.getString("sub");
             it.kind = r.getString("kind", "");
             it.needs = r.getString("needs");
+            it.needsIn = r.getStringArray("needs_in");
+            it.needsWhy = r.getString("needs_why");
+            it.why = r.getString("why");
             it.intent = r.getString("intent");
             it.button = r.getString("button");
             String[] labels = r.getStringArray("labels"), values = r.getStringArray("values");
@@ -122,10 +138,19 @@ final class ScreensaverLook {
         }
     }
 
-    /** The row a row depends on is on (or there is none); a missing row counts as off. */
+    /**
+     * The row a row depends on is on, or has one of the values in needs_in (or there is none); a missing row counts
+     * as off. Only this one step: the launcher chains the steps itself (AppearanceActivity.lookItems).
+     */
     static boolean needsMet(List<Item> items, Item it) {
         if (it.needs == null) return true;
-        for (Item o : items) if (o.key.equals(it.needs)) return o.isOn();
+        for (Item o : items) {
+            if (!o.key.equals(it.needs)) continue;
+            if (it.needsIn == null) return o.isOn();
+            String v = o.saved();
+            for (String ok : it.needsIn) if (ok.equals(v)) return true;
+            return false;
+        }
         return false;
     }
 

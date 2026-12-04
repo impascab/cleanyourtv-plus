@@ -75,6 +75,27 @@ public class ScreensaverLookTest {
     }
 
     @Test
+    public void aRowCanWaitForSomeValuesOfAnother() {
+        ScreensaverLook.Item move = choice("clock_move", 2, "still", "shift", "drift", "hop", "float");
+        ScreensaverLook.Item place = choice("clock_place", 0, "bottom_left", "center");
+        place.needs = "clock_move";
+        place.needsIn = new String[]{"still", "shift"};
+        ScreensaverLook.Item sky = toggle("sky", false);
+        ScreensaverLook.Item cloud = toggle("cloud", false);
+        cloud.needs = "sky";
+        cloud.needsIn = new String[]{"true"};   // a switch's value is "true" or "false"
+        List<ScreensaverLook.Item> all = Arrays.asList(move, place, sky, cloud);
+        assertFalse(ScreensaverLook.needsMet(all, place));   // Drift
+        move.index = 0;                                       // Still: index 0 is not "on", but it is listed
+        assertTrue(ScreensaverLook.needsMet(all, place));
+        move.index = 1;
+        assertTrue(ScreensaverLook.needsMet(all, place));
+        assertFalse(ScreensaverLook.needsMet(all, cloud));
+        sky.on = true;
+        assertTrue(ScreensaverLook.needsMet(all, cloud));
+    }
+
+    @Test
     public void onlyTheScreensaversOwnScreensMayOpen() {
         String pkg = "com.example.dream";
         assertTrue(ScreensaverLook.allowed(pkg, pkg, null, null));

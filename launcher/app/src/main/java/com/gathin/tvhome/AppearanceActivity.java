@@ -980,14 +980,27 @@ public final class AppearanceActivity extends Activity {
             byKey.put(it.key, r);
             out.add(r);
         }
+        // First the plain "needs" (that row on), so a row that needs one of another row's values can take over that
+        // row's own conditions: Placement needs Movement Still or Small shift, and Movement itself needs the clock on.
         for (Object o : out) {
             if (!(o instanceof LookRow)) continue;
             LookRow r = (LookRow) o;
             LookRow need = r.item.needs == null ? null : byKey.get(r.item.needs);
-            if (need != null) {
+            if (need != null && r.item.needsIn == null) {
                 r.after(need);
-                need.why = "Needs " + need.label + " on";
+                need.why = need.item.why != null ? need.item.why : "Needs " + need.label + " on";
             }
+        }
+        for (Object o : out) {
+            if (!(o instanceof LookRow)) continue;
+            LookRow r = (LookRow) o;
+            LookRow need = r.item.needs == null ? null : byKey.get(r.item.needs);
+            if (need == null || r.item.needsIn == null) continue;
+            if (need.parent != null) r.after(need.parent);
+            r.also.addAll(need.also);
+            ScreensaverLook.Item it = r.item;
+            r.needs(new Need(it.needsWhy != null ? it.needsWhy : "Needs " + need.label,
+                    () -> ScreensaverLook.needsMet(need.all, it)));
         }
         return out.toArray();
     }
@@ -1063,6 +1076,9 @@ public final class AppearanceActivity extends Activity {
                     if (ok) applied.run();
                     else notSaved();
                     reload();
+                    // Ask again: a note can follow a value (Movement says what it does), and the screensaver has the
+                    // last word on what it saved. applyLook keeps the focus on this option.
+                    if (ok) fetchLook();
                 });
             });
         }
