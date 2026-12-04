@@ -2760,7 +2760,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
      * clock_bg and clock_glow_style. Everything here is drawn once: no animation is added.
      */
     private void applyClockLook(TextClock clock, TextClock ampm, TextClock date) {
-        int glowFallback = fixedAccent != 0 ? fixedAccent : Festival.parseColor(fx.glowColor);
+        int glowFallback = HeaderStyle.accentFallback(fixedAccent, fx.breathe, Festival.parseColor(fx.glowColor));
         int accent = hs.accent(glowFallback);
         int glow = hs.analogStyle == HeaderStyle.NEON && hs.showAnalog(android.os.Build.VERSION.SDK_INT) && hs.glow == 0
                 ? accent : hs.glowColor(glowFallback);

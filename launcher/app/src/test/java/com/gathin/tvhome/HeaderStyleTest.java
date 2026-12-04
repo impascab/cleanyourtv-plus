@@ -130,4 +130,12 @@ public class HeaderStyleTest {
         assertEquals(false, HeaderStyle.analogSupported(26));
         assertEquals(true, HeaderStyle.analogSupported(33));
     }
+
+    @Test
+    public void theClockBorrowsTheGlowColourOnlyWhileGlowIsOn() {
+        assertEquals(0xFF0A84FF, HeaderStyle.accentFallback(0xFF0A84FF, true, 0xFF30D5C8));   // the theme's accent first
+        assertEquals(0xFF30D5C8, HeaderStyle.accentFallback(0, true, 0xFF30D5C8));
+        assertEquals(0, HeaderStyle.accentFallback(0, false, 0xFF30D5C8));                    // Glow off: amber
+        assertEquals(0xFFFFB23C, new HeaderStyle().accent(HeaderStyle.accentFallback(0, false, 0xFF30D5C8)));
+    }
 }

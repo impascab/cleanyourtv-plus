@@ -144,6 +144,16 @@ final class HeaderStyle {
     /** The second hand and accents: clock_accent, else the glow colour given (0: a soft amber). */
     int accent(int glowColor) { return accentColor != 0 ? accentColor : glowColor != 0 ? glowColor : 0xFFFFB23C; }
 
+    /**
+     * The colour the clock's accent falls back to when clock_accent is unset: the theme's accent (a festival's, or
+     * focus_color), else the glow colour only while the focus Glow is on (a greyed Glow colour changes nothing),
+     * else 0, which accent() turns into amber.
+     */
+    static int accentFallback(int themeAccent, boolean glowOn, int glowColour) {
+        if (themeAccent != 0) return themeAccent;
+        return glowOn ? glowColour : 0;
+    }
+
     /** The dial's tint: clock_face_color, else the style's own (a light grey for Material, white otherwise). */
     int face() { return faceColor != 0 ? faceColor : analogStyle == MATERIAL ? 0xFFC6CAD6 : 0xFFFFFFFF; }
 

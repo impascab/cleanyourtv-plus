@@ -2036,11 +2036,14 @@ public final class AppearanceActivity extends Activity {
                         new ColourKey("Clock colour", "Digits or hands", "clock_color", "White")
                                 .needs(new Need("Not used with Analog style: Neon (unless Clock glow: Clock colour)",
                                         () -> !neon.getAsBoolean() || clockGlow.index() == 1)),
-                        // unset: the glow colour or focus_color when either is a colour (MainActivity's glowFallback),
-                        // else HeaderStyle.accent's amber
-                        new ColourKey("Accent colour", "Second hand and glow", "clock_accent", () -> theme != null
-                                && (Festival.parseColor(theme.optString(Effects.GLOW_COLOR, "")) != 0
-                                || Festival.parseColor(theme.optString("focus_color", "")) != 0) ? "Glow colour" : "Amber")
+                        // unset: HeaderStyle.accentFallback, the theme's focus_color, else the glow colour while Glow
+                        // is on, else amber
+                        new ColourKey("Accent colour", "Second hand and glow", "clock_accent", () -> {
+                            if (theme != null && Festival.parseColor(theme.optString("focus_color", "")) != 0) return "Focus colour";
+                            boolean glowOn = bool(Effects.BREATHE, false) && config.animations && !config.reducedMotion;
+                            return glowOn && theme != null && Festival.parseColor(theme.optString(Effects.GLOW_COLOR, "")) != 0
+                                    ? "Glow colour" : "Amber";
+                        })
                                 .needs(new Need("Needs Clock glow: Accent colour, or analog with Seconds or Neon",
                                         () -> clockGlow.index() == 2 || neon.getAsBoolean() || type.on() && seconds.on())),
                         new ColourKey("Face colour", "Analog dial", "clock_face_color", "Style's own").after(type)

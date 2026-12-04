@@ -29,7 +29,8 @@ public class ClockLookProvider extends ContentProvider {
     public Bundle call(String method, String arg, Bundle extras) {
         if (!"get".equals(method) || getContext() == null) return null;
         Config cfg = Config.load(getContext());
-        int glowFallback = cfg.focusColor != 0 ? cfg.focusColor : Festival.parseColor(cfg.effects.glowColor);
+        Effects fx = cfg.effects.gated(cfg.animations, cfg.reducedMotion);
+        int glowFallback = HeaderStyle.accentFallback(cfg.focusColor, fx.breathe, Festival.parseColor(fx.glowColor));
         Bundle b = new Bundle();
         b.putInt("version", VERSION);
         for (Map.Entry<String, String> e : values(cfg.header, cfg.clockFormat, glowFallback).entrySet()) {
