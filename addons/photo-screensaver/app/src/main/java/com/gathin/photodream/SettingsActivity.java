@@ -1,214 +1,178 @@
 package com.gathin.photodream;
 
-import android.Manifest;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.SharedPreferences;
-import android.content.pm.PackageManager;
 import android.os.Bundle;
-import android.provider.Settings;
-import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.View;
-import android.widget.Button;
-import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
-import android.widget.SeekBar;
-import android.widget.Switch;
 import android.widget.TextView;
 
+import java.util.List;
+
 /**
- * The options, one switch each, for the remote's D-pad. Reached from the TV's screensaver settings (the
- * screensaver's own settings entry) and by holding OK or pressing Menu in the card's slideshow. All off: the plain slideshow.
+ * The settings, TV style: grouped rows, each with its value on the right. Left/Right change a value in place, OK
+ * toggles a switch or opens what the row names. Reached from the TV's screensaver settings and by holding OK or
+ * pressing Menu in the slideshow.
+ *
+ * The rows are OptionList's, the same list a launcher shows in its own settings (OptionsProvider), so both always
+ * offer the same options. A row that depends on another greys out with the reason, as in the launcher.
  */
 public class SettingsActivity extends Activity {
 
-    private static final int ASK_LOCATION = 1;
-
     private SharedPreferences preferences;
-    private Switch weatherSwitch;
-    private Switch skySwitch;
-    private TextView weatherStatus;
-    private Button locationButton;
-    private TextView secondsLabel;
+    private LinearLayout list;
+    private Choices.Choice[] choices;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         preferences = Options.preferences(this);
-        int pad = dp(48);
-        LinearLayout list = new LinearLayout(this);
+        choices = OptionList.choices(this);
+        int pad = Ui.dp(this, 40);
+        list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
-        list.setPadding(pad * 2, pad, pad * 2, pad);
-
-        TextView title = new TextView(this);
-        title.setText(R.string.settings_title);
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 28);
-        title.setPadding(0, 0, 0, dp(16));
-        list.addView(title);
-
-        list.addView(toggle(Options.CLOCK, R.string.option_clock, null));
-        list.addView(toggle(Options.CLOCK_FADES, R.string.option_clock_fades, null));
-        list.addView(toggle(Options.DATES, R.string.option_dates, null));
-        list.addView(toggle(Options.ANIMATION, R.string.option_animation, null));
-        list.addView(toggle(Options.PRINTS, R.string.option_prints, on -> skySwitch.setEnabled(on)));
-        skySwitch = toggle(Options.SKY, R.string.option_sky, null);
-        skySwitch.setEnabled(preferences.getBoolean(Options.PRINTS, false));
-        list.addView(skySwitch);
-        weatherSwitch = toggle(Options.WEATHER, R.string.option_weather, this::weatherChanged);
-        list.addView(weatherSwitch);
-
-        weatherStatus = new TextView(this);
-        weatherStatus.setPadding(dp(8), 0, 0, dp(8));
-        list.addView(weatherStatus);
-        locationButton = new Button(this);
-        locationButton.setText(R.string.open_location_settings);
-        locationButton.setOnClickListener(v -> openLocationSettings());
-        list.addView(locationButton, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-
-        list.addView(createSpacer(dp(16)));
-
-        secondsLabel = new TextView(this);
-        secondsLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
-        secondsLabel.setPadding(dp(8), 0, 0, dp(8));
-        updateSecondsLabel();
-        list.addView(secondsLabel);
-        int currentSeconds = Options.load(this).secondsPerPicture;
-        EditText secondsInput = new EditText(this);
-        secondsInput.setText(String.valueOf(currentSeconds));
-        secondsInput.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
-        secondsInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
-        LinearLayout.LayoutParams inputLp2 = new LinearLayout.LayoutParams(
-                dp(100), LinearLayout.LayoutParams.WRAP_CONTENT);
-        inputLp2.topMargin = dp(8);
-        inputLp2.bottomMargin = dp(8);
-        inputLp2.leftMargin = dp(8);
-        secondsInput.setLayoutParams(inputLp2);
-        secondsInput.setOnFocusChangeListener((v, hasFocus) -> {
-            if (!hasFocus) {
-                String text = secondsInput.getText().toString();
-                if (!text.isEmpty()) {
-                    try {
-                        int seconds = Integer.parseInt(text);
-                        seconds = Math.max(5, Math.min(3600, seconds));
-                        if (seconds != Options.load(this).secondsPerPicture) {
-                            preferences.edit().putInt(Options.SECONDS_PER_PICTURE, seconds).apply();
-                        }
-                        secondsInput.setText(String.valueOf(seconds));
-                        updateSecondsLabel();
-                    } catch (NumberFormatException e) {
-                        secondsInput.setText(String.valueOf(Options.load(this).secondsPerPicture));
-                    }
-                }
-            }
-        });
-        list.addView(secondsInput);
-
-        list.addView(createSpacer(dp(16)));
-
-        Button preview = new Button(this);
-        preview.setText(R.string.preview);
-        preview.setOnClickListener(v -> startActivity(new Intent(this, SlideshowActivity.class)));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = dp(24);
-        list.addView(preview, lp);
-
+        list.setPadding(pad * 3, pad, pad * 3, pad);
         ScrollView scroll = new ScrollView(this);
+        scroll.setBackgroundColor(Ui.PAGE);
         scroll.addView(list);
         setContentView(scroll);
-        list.getChildAt(1).requestFocus();
+        build(null);
     }
 
     @Override
     protected void onResume() {
         super.onResume();
-        updateWeatherStatus();   // back from the TV's location settings
+        // Back from the picture browser, the access screen or the location question; or changed in the launcher.
+        View f = getCurrentFocus();
+        build(f != null && f.getTag() instanceof String ? (String) f.getTag() : null);
     }
 
-    private interface Changed {
-        void on(boolean value);
+    /** Draws every row again from OptionList, the focus back on the row with this key (the first row for null). */
+    private void build(String focusKey) {
+        list.removeAllViews();
+        TextView title = Ui.text(this, 30, Ui.TEXT);
+        title.setText(R.string.settings_title);
+        list.addView(title);
+        TextView help = Ui.text(this, 15, Ui.MUTED);
+        help.setText(R.string.settings_help);
+        help.setPadding(0, Ui.dp(this, 4), 0, 0);
+        list.addView(help);
+
+        List<OptionRows.Row> rows = OptionList.build(this);
+        String section = null;
+        View first = null, focus = null;
+        for (OptionRows.Row r : rows) {
+            if (!r.section.equals(section)) {
+                section = r.section;
+                list.addView(Ui.heading(this, section));
+            }
+            String why = OptionRows.whyOff(rows, r);
+            View line = row(r, why);
+            list.addView(line);
+            if (why == null && first == null) first = line;
+            if (why == null && r.key.equals(focusKey)) focus = line;
+        }
+        View target = focus != null ? focus : first;
+        if (target != null) target.requestFocus();
     }
 
-    private Switch toggle(String key, int label, Changed changed) {
-        Switch s = new Switch(this);
-        s.setText(label);
-        s.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
-        s.setPadding(dp(8), dp(12), dp(8), dp(12));
-        s.setChecked(preferences.getBoolean(key, key.equals(Options.ANIMATION)));
-        s.setOnCheckedChangeListener((button, value) -> {
-            preferences.edit().putBoolean(key, value).apply();
-            if (changed != null) changed.on(value);
-        });
-        return s;
-    }
+    /** One row: label (and its note) on the left, the value, a switch or a button on the right. */
+    private View row(OptionRows.Row r, String why) {
+        boolean usable = why == null;
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setTag(r.key);
+        row.setFocusable(usable);
+        row.setBackground(Ui.rowBackground(this));
+        int h = Ui.dp(this, 20), v = Ui.dp(this, 12);
+        row.setPadding(h, v, h, v);
+        row.setMinimumHeight(Ui.dp(this, 64));
+        row.setAlpha(usable ? 1f : 0.38f);
 
-    private SeekBar createSeekBar(int min, int max, int current, TextView label) {
-        SeekBar bar = new SeekBar(this);
-        bar.setMin(min);
-        bar.setMax(max);
-        bar.setProgress(current);
-        bar.setPadding(dp(8), 0, dp(8), 0);
+        LinearLayout text = new LinearLayout(this);
+        text.setOrientation(LinearLayout.VERTICAL);
+        TextView name = Ui.text(this, 20, Ui.TEXT);
+        name.setText(r.label);
+        text.addView(name);
+        String note = !usable && !why.isEmpty() ? why : r.sub;
+        if (note != null) {
+            TextView sub = Ui.text(this, 14, Ui.MUTED);
+            sub.setText(note);
+            text.addView(sub);
+        }
+        row.addView(text, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        boolean isSwitch = OptionRows.SWITCH.equals(r.kind) || r.asSwitch;
+        if (OptionRows.OPEN.equals(r.kind)) {
+            TextView button = Ui.text(this, 18, Ui.MUTED);
+            button.setText(r.button + "  ›");
+            row.addView(button);
+            row.setOnFocusChangeListener((view, focused) -> button.setTextColor(focused ? Ui.TEXT : Ui.MUTED));
+            row.setOnClickListener(view -> open(r.intent));
+        } else if (isSwitch) {
+            Ui.ToggleView toggle = new Ui.ToggleView(this);
+            toggle.setOn(r.isOn(), false);
+            row.addView(toggle);
+            Runnable flip = () -> {
+                boolean now = !r.isOn();
+                save(r, r.asSwitch ? r.values[now ? 1 : 0] : String.valueOf(now));
+            };
+            row.setOnClickListener(view -> flip.run());
+            row.setOnKeyListener((view, keyCode, event) -> {
+                if (event.getAction() != KeyEvent.ACTION_DOWN) return false;
+                if (keyCode != KeyEvent.KEYCODE_DPAD_LEFT && keyCode != KeyEvent.KEYCODE_DPAD_RIGHT) return false;
+                flip.run();
+                return true;
+            });
+        } else {
+            Ui.ChoiceView picker = new Ui.ChoiceView(this);
+            picker.set(r.labels[r.index], r.index, r.labels.length);
+            picker.setFocusedLook(false);
+            row.addView(picker);
+            row.setOnFocusChangeListener((view, focused) -> picker.setFocusedLook(focused));
+            row.setOnClickListener(view -> step(r, 1));
+            row.setOnKeyListener((view, keyCode, event) -> {
+                if (event.getAction() != KeyEvent.ACTION_DOWN) return false;
+                if (keyCode != KeyEvent.KEYCODE_DPAD_LEFT && keyCode != KeyEvent.KEYCODE_DPAD_RIGHT) return false;
+                step(r, keyCode == KeyEvent.KEYCODE_DPAD_RIGHT ? 1 : -1);
+                return true;
+            });
+        }
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = dp(8);
-        lp.bottomMargin = dp(8);
-        bar.setLayoutParams(lp);
-        return bar;
+        lp.topMargin = Ui.dp(this, 6);
+        row.setLayoutParams(lp);
+        return row;
     }
 
-    private View createSpacer(int height) {
-        View spacer = new View(this);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, height);
-        spacer.setLayoutParams(lp);
-        return spacer;
+    private void step(OptionRows.Row r, int direction) {
+        int n = r.values.length;
+        save(r, r.values[((r.index + direction) % n + n) % n]);
     }
 
-    private void updateSecondsLabel() {
-        int seconds = Options.load(this).secondsPerPicture;
-        secondsLabel.setText(String.format(getString(R.string.seconds_per_picture), seconds));
+    /** Saves through the same check the launcher's changes go through, then draws the rows again. */
+    private void save(OptionRows.Row r, String value) {
+        OptionRows.set(preferences, r.key, value, choices);
+        build(r.key);
     }
 
-    private void weatherChanged(boolean on) {
-        if (on && !Weather.permitted(this)) {
-            requestPermissions(new String[]{Manifest.permission.ACCESS_COARSE_LOCATION}, ASK_LOCATION);
-        }
-        updateWeatherStatus();
-    }
-
-    @Override
-    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
-        super.onRequestPermissionsResult(requestCode, permissions, results);
-        if (requestCode != ASK_LOCATION) return;
-        if (results.length == 0 || results[0] != PackageManager.PERMISSION_GRANTED) {
-            weatherSwitch.setChecked(false);   // no location, no weather
-        }
-        updateWeatherStatus();
-    }
-
-    private void updateWeatherStatus() {
-        boolean on = preferences.getBoolean(Options.WEATHER, false);
-        boolean locationOff = on && Weather.permitted(this) && !Weather.locationOn(this);
-        int status = !on ? R.string.weather_info
-                : !Weather.permitted(this) ? R.string.weather_no_permission
-                : locationOff ? R.string.weather_location_off
-                : R.string.weather_ok;
-        weatherStatus.setText(status);
-        locationButton.setVisibility(locationOff ? View.VISIBLE : View.GONE);
-    }
-
-    private void openLocationSettings() {
+    private void open(Intent intent) {
         try {
-            startActivity(new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS));
-        } catch (ActivityNotFoundException e) {
-            startActivity(new Intent(Settings.ACTION_SETTINGS));
+            startActivity(intent);
+        } catch (ActivityNotFoundException | SecurityException e) {
+            if (android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION.equals(intent.getAction())) {
+                try {
+                    startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
+                } catch (ActivityNotFoundException ignored) {
+                    // No such screen on this TV: it is turned on from the computer (see the browser's note).
+                }
+            }
         }
-    }
-
-    private int dp(int value) {
-        return Math.round(value * getResources().getDisplayMetrics().density);
     }
 }

@@ -1,0 +1,80 @@
+[
+  {
+    "id": "gilded-ornate",
+    "name": "Gilded ornate",
+    "file": "gilded-ornate.webp",
+    "insets": {
+      "left": 218,
+      "top": 220,
+      "right": 220,
+      "bottom": 222
+    },
+    "width": 3848,
+    "height": 2130
+  },
+  {
+    "id": "plain-gold",
+    "name": "Plain gold",
+    "file": "plain-gold.webp",
+    "insets": {
+      "left": 214,
+      "top": 217,
+      "right": 214,
+      "bottom": 217
+    },
+    "width": 3813,
+    "height": 2138
+  },
+  {
+    "id": "dark-wood",
+    "name": "Dark wood",
+    "file": "dark-wood.webp",
+    "insets": {
+      "left": 224,
+      "top": 230,
+      "right": 211,
+      "bottom": 215
+    },
+    "width": 3756,
+    "height": 2076
+  },
+  {
+    "id": "light-wood",
+    "name": "Light wood",
+    "file": "light-wood.webp",
+    "insets": {
+      "left": 212,
+      "top": 211,
+      "right": 212,
+      "bottom": 211
+    },
+    "width": 3854,
+    "height": 2173
+  },
+  {
+    "id": "black",
+    "name": "Black",
+    "file": "black.webp",
+    "insets": {
+      "left": 220,
+      "top": 221,
+      "right": 217,
+      "bottom": 222
+    },
+    "width": 3806,
+    "height": 2193
+  },
+  {
+    "id": "ivory",
+    "name": "Ivory white",
+    "file": "ivory.webp",
+    "insets": {
+      "left": 217,
+      "top": 223,
+      "right": 219,
+      "bottom": 221
+    },
+    "width": 3817,
+    "height": 2137
+  }
+]

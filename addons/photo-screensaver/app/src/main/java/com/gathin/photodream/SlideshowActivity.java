@@ -44,8 +44,36 @@ public class SlideshowActivity extends Activity {
         }
         if (isOk(keyCode)) {
             // Not every remote has a Menu key that reaches apps, so holding OK opens the settings too.
+            // A short press pauses or resumes, on key-up (see onKeyUp).
             event.startTracking();
             return true;
+        }
+        if (scene != null) {
+            switch (keyCode) {
+                case KeyEvent.KEYCODE_DPAD_LEFT:
+                case KeyEvent.KEYCODE_MEDIA_PREVIOUS:
+                case KeyEvent.KEYCODE_MEDIA_REWIND:
+                    scene.step(-1);
+                    return true;
+                case KeyEvent.KEYCODE_DPAD_RIGHT:
+                case KeyEvent.KEYCODE_MEDIA_NEXT:
+                case KeyEvent.KEYCODE_MEDIA_FAST_FORWARD:
+                    scene.step(1);
+                    return true;
+                case KeyEvent.KEYCODE_DPAD_UP:
+                    if (event.getRepeatCount() == 0) scene.cycleScale(1);
+                    return true;
+                case KeyEvent.KEYCODE_DPAD_DOWN:
+                    if (event.getRepeatCount() == 0) scene.cycleScale(-1);
+                    return true;
+                case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
+                case KeyEvent.KEYCODE_MEDIA_PLAY:
+                case KeyEvent.KEYCODE_MEDIA_PAUSE:
+                    if (event.getRepeatCount() == 0) scene.togglePause();
+                    return true;
+                default:
+                    break;
+            }
         }
         return super.onKeyDown(keyCode, event);
     }
@@ -61,7 +89,12 @@ public class SlideshowActivity extends Activity {
 
     @Override
     public boolean onKeyUp(int keyCode, KeyEvent event) {
-        if (isOk(keyCode)) return true;
+        if (isOk(keyCode)) {
+            // A held OK already opened the settings (onKeyLongPress), and its key-up says so.
+            boolean held = (event.getFlags() & KeyEvent.FLAG_CANCELED_LONG_PRESS) != 0 || event.isCanceled();
+            if (!held && scene != null) scene.togglePause();
+            return true;
+        }
         return super.onKeyUp(keyCode, event);
     }
 

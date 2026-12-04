@@ -1,0 +1,14 @@
+Analog clock faces (res/drawable/clk_*.xml)
+
+clk_desk_dial, clk_desk_hour, clk_desk_minute, clk_desk_second
+  From the Android Open Source Project, packages/apps/DeskClock, res/drawable/clock_analog_*.xml
+  Copyright (C) 2016 The Android Open Source Project. Licensed under the Apache License, Version 2.0
+  (http://www.apache.org/licenses/LICENSE-2.0). Changed: fixed size, plain fill colours (tinted in code).
+
+clk_fw_dial, clk_fw_hour, clk_fw_minute
+  From the Android Open Source Project, frameworks/base, core/res/res/drawable-nodpi/clock_dial.xml,
+  clock_hand_hour.xml, clock_hand_minute.xml. Apache License, Version 2.0. Changed: fixed size, plain fill colours.
+
+clk_classic_dial, clk_dots_dial, clk_glass_dial
+  Drawn for this launcher, CC0. The Classic numerals are glyph outlines from Fraunces (SIL Open Font License 1.1,
+  see font-licences/fraunces-OFL.txt).

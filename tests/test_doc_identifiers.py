@@ -79,8 +79,10 @@ def pages(root):
     found = [path for path in root.glob("*.md")]
     found += [path for path in (root / "tools").glob("*.md")]
     for folder in FOLDERS:
+        # A font's licence is copied word for word, its author's own contact in the copyright line included
+        # (the OFL asks for the notice unchanged): it is not a page a reader copies a command from.
         found += [path for path in (root / folder).rglob("*")
-                  if path.is_file() and path.suffix in SUFFIXES]
+                  if path.is_file() and path.suffix in SUFFIXES and "font-licences" not in path.parts]
     return sorted(found)
 
 

@@ -20,12 +20,28 @@ slideshow. Google TV has no settings entry for other screensavers, so there it i
 |---|---|
 | Ken Burns animation (zoom and drift) | Enable the slow zoom and drift effect on each picture. On by default; turn it off for a static slideshow. |
 | Time per picture | Seconds each picture stays on screen, from 5 to 3600. Starts with sync's value from `seconds.txt` (20 seconds if missing or invalid); changing it in settings overrides sync. |
-| Time and date | A line along the bottom with the time and the date, moved a little every minute against burn-in |
-| The time with each picture | The line shows for 10 seconds as each picture comes in, then fades away, so nothing stays on screen. Full screen only: with three prints the line stays |
 | When a picture was taken | Month and year, from a name ending in the date (`trip-20231202.jpg`) or else the camera's EXIF date |
 | Three prints | Three pictures at a time as tilted prints, the whole picture, never cropped; clips are skipped |
 | Sky | Behind the prints, a sky that follows the time of day |
 | Weather | Temperature and a symbol, from the TV's rough location and Open-Meteo, every 30 minutes |
+
+### Clock
+
+The clock has its own card. **Show**: Off, Over pictures, Briefly with each (10 seconds as each picture comes in, then
+it fades; with three prints it stays), or **Clock only**, the clock alone on black with no pictures loaded.
+**Movement**: Still, Small shift (a few dp each minute, against burn-in), Drift (straight diagonal lines that bounce off
+the edges, like the old DVD logo), Hop (fades out and back in somewhere else every 1, 5 or 15 minutes) or Float (a slow
+curving path); **Speed** sets Drift's and Float's pace. **Placement** (bottom left, bottom centre, centre, top left, top
+right) counts only when the clock keeps its spot, with Still and Small shift. Then the look, the same options as the
+cleanyourtv-plus header clock: digital or analog (six faces, Android 12 and up), size, seconds, 12 or 24 hours, the date,
+and under **Clock look** the font (12, as in the launcher), weight, clock, accent and face colours, background (soft
+shadow, frosted pill, a disc behind the dial) and glow. With a frame or mat the clock stays inside the opening. The old
+"Time and date" switches carry over to Show once.
+
+**Same as Home's clock** shows only with a launcher that shares its clock's look (cleanyourtv-plus answers on
+`content://<its package>.clock_look`, method `get`). On, the clock takes the type, analog face, font, weight,
+colours, background, glow, seconds and 12/24 hours from the clock on Home each time the screensaver starts, and
+those rows grey out; what shows, the movement, the size and the date stay this app's own.
 
 The weather needs location access (asked when you switch it on) and the TV's location services on; the
 settings say when they are off and open the TV's location settings. The prints, the sky and the date on a
@@ -77,6 +93,25 @@ your TV (TV settings > screensaver > Photos > settings) or hold OK / press Menu 
 launcher's Home. The idle timeout (when the screensaver starts) is set via `sync.ps1 -IdleMinutes` or the
 `IDLE_MINUTES` environment variable with `sync.sh`.
 
+## Options in the launcher's own settings
+
+A launcher can show these options in its own settings (cleanyourtv-plus does: Settings › Screensaver ›
+Screensaver options) through a small contract, version 1, on the provider `com.gathin.photodream.screensaver_options`:
+
+- `call("rows")` returns `version`, `title` and `rows`, a list of Bundles with `section`, `key`, `label`, optional
+  `sub`, and `kind`: `choice` (`labels`, `values`, `index`; `switch` true for
+  an Off/On choice drawn as a switch), `switch` (`on`), or `open` (`intent`, one of this app's screens or Android's
+  all-files access screen for it, and `button`).
+- A row that depends on another has `needs`, that row's key: it must be on. With `needs_in` (a list of values) one of
+  those values counts instead, and `needs_why` is the note meanwhile. A row others depend on can carry `why`, their note
+  while it is off. All three are optional additions to version 1: a launcher that doesn't know them treats `needs` as
+  "must be on".
+- `call("set", key, {"value": …})` saves one value and returns `ok`; values a row doesn't offer are refused.
+
+Only a caller holding `WRITE_SECURE_SETTINGS` (granted over ADB) is answered. The rows are the same list this app's
+own settings screen draws (OptionList), so the two always offer the same options. Any screensaver can offer the same contract under
+`<its package>.screensaver_options`.
+
 ## Memory
 
 At most two screen-sized pictures are held, as GPU bitmaps, and one hardware video player. A 4K picture
@@ -89,10 +124,23 @@ is decoded at screen size. On a TCL 43P69K (1.5 GB) a 1080p clip played with the
   default. With it on, the TV's rough location, rounded to two decimals (about 1 km), goes to
   `api.open-meteo.com` every 30 minutes while the screensaver runs, and the temperature and weather code
   come back, with whether it is day. Nothing else goes out; with the weather off, the app makes no network connection at all.
-- No storage permission and no background service: the pictures stay on the TV in the app's own folder
-  (`Android/data/com.gathin.photodream/files/pictures`), removed with the app.
+- **Reading pictures: `READ_MEDIA_IMAGES` and `READ_MEDIA_VIDEO`** (`READ_EXTERNAL_STORAGE` up to Android 12)
+  for the TV's shared Pictures folder, and **`MANAGE_EXTERNAL_STORAGE`** (all-files access, granted once over
+  ADB or in the TV's Special app access) for any folder on the TV or a USB drive chosen in the folder picker.
+  All are only read: nothing in the app writes, renames or deletes a file there. Without them, the pictures
+  synced into the app's own folder (`Android/data/com.gathin.photodream/files/pictures`) still play. No
+  background service.
 - **`SlideshowActivity`** (exported) is the module card; **`SettingsActivity`** (exported) is opened by the
   TV's screensaver settings. Both only show the slideshow or change its options.
+- **`FolderBrowserActivity`** (exported) is the folder picker; a launcher can open it with
+  `com.gathin.photodream.action.PICK_PICTURES` to choose wallpapers, and gets read access to the pictures picked
+  there, and only those, through **`ShareProvider`** (not exported).
+- **`OptionsProvider`** (exported) gives a launcher this app's options for its own settings screen (see
+  [Options in the launcher's own settings](#options-in-the-launchers-own-settings)); only callers holding
+  `WRITE_SECURE_SETTINGS` are answered. **`AskLocationActivity`** (exported) only shows Android's location
+  question for the weather, for a launcher's Weather row.
+- **Same as Home's clock** reads the clock's look from a launcher's `<package>.clock_look` provider; the
+  `<queries>` entry for Home apps lets the app find it. Nothing is sent the other way.
 - **`FilesProvider`** (exported) is how `sync.sh` writes the pictures, so the app owns them: on TCL G10 a
   file the adb shell copies into `Android/data` is unreadable for the app. Only callers holding
   `WRITE_SECURE_SETTINGS` may use it, which the adb shell has and ordinary apps cannot get, and only
@@ -103,4 +151,10 @@ is decoded at screen size. On a TCL 43P69K (1.5 GB) a 1080p clip played with the
 
 ## Tested on
 
-TCL 43P69K (G10, Google TV 12, Realtek), Netherlands.
+TCL 43P69K (G10, Google TV 12, Realtek), Netherlands. The Clock card, the folder picker and the options in the
+launcher's settings: TCL 65M8L Pro (Google TV 14), with cleanyourtv-plus.
+
+## Fonts and clock faces
+
+The clock fonts are copied from the cleanyourtv-plus launcher, each under the SIL Open Font License 1.1 (see
+[`font-licences/`](font-licences)); the analog faces and where they come from are in [`CLOCK-NOTICE.txt`](CLOCK-NOTICE.txt).

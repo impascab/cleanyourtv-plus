@@ -51,7 +51,7 @@ final class Prints {
     private final int screenH;
     private final long interval;
     private final boolean dates;
-    /** The clock line, to keep the prints above it; null when it is off. */
+    /** The clock at the bottom, to keep the prints above it; null when it is off or moves around. */
     private final View clock;
     private final View empty;
     private final File folder;
@@ -147,7 +147,7 @@ final class Prints {
     private Print nextPrint(Set<File> used) {
         for (int tries = 0; tries < 4; tries++) {
             if (queue.isEmpty()) {
-                for (File f : Media.list(folder)) if (Media.image(f.getName())) queue.add(f);
+                for (File f : Media.sources(context)) if (Media.image(f.getName())) queue.add(f);
                 queue.removeAll(used);
                 Collections.shuffle(queue, random);
             }
@@ -196,7 +196,7 @@ final class Prints {
     /** Where the prints must end: above the clock line, or near the bottom when the clock is off. */
     private float areaBottom() {
         if (clock == null || clock.getHeight() == 0) return screenH - BOTTOM_DP * density;
-        return clock.getTop() - BOTTOM_GAP_DP * density - 6 * density;
+        return clock.getY() - BOTTOM_GAP_DP * density - 6 * density;   // getY: ClockMotion places it by translation
     }
 
     /** Three equal columns: each print as large as its column allows, tilted, with a little play. */

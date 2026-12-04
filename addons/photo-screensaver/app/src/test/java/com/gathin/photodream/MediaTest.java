@@ -75,6 +75,40 @@ public class MediaTest {
         assertNull(Media.dateFromName(null));
     }
 
+    @Test public void anyNameAndHeicArePicturesButHiddenFilesAreNot() {
+        assertTrue(Media.image("Eugène Delacroix - La liberté.jpg"));
+        assertTrue(Media.image("Wave_Mac.heic"));
+        assertTrue(Media.image("Studio Color.HEIF"));
+        assertTrue(Media.image("scan.png"));
+        assertFalse(Media.image(".hidden.jpg"));
+        assertFalse(Media.image("notes.txt"));
+        assertFalse(Media.image(null));
+        // The sync.sh write path stays strict: no spaces, no accents.
+        assertNull(Media.path(Arrays.asList("pictures", "a b.jpg")));
+        assertNull(Media.path(Arrays.asList("pictures", "liberté.jpg")));
+    }
+
+    @Test public void foldersSkipHiddenAndAndroidAndSortByName() throws Exception {
+        File dir = tmp.newFolder();
+        new File(dir, "zeta").mkdir();
+        new File(dir, "Alpha").mkdir();
+        new File(dir, ".thumbnails").mkdir();
+        new File(dir, "Android").mkdir();
+        write(new File(dir, "a.jpg"), 3);
+        List<File> folders = Media.folders(dir);
+        assertEquals(2, folders.size());
+        assertEquals("Alpha", folders.get(0).getName());
+        assertEquals("zeta", folders.get(1).getName());
+        assertTrue(Media.folders(new File(dir, "missing")).isEmpty());
+    }
+
+    @Test public void hugeOriginalsAreHalvedUntilTheyFitTheDecodeLimit() {
+        int sample = Media.sampleSize(5872, 4008, 1920, 1080);   // 23.5 MP camera original
+        assertTrue((long) (5872 / sample) * (4008 / sample) <= Media.MAX_PIXELS);
+        assertTrue(Media.accepted(5872 / sample, 4008 / sample));
+        assertEquals(Media.previous(Arrays.asList(new File("a"), new File("b")), "a").getName(), "b");
+    }
+
     private static void write(File file, int bytes) throws Exception {
         try (FileOutputStream out = new FileOutputStream(file)) {
             out.write(new byte[bytes]);

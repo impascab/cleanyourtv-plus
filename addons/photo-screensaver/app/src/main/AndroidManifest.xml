@@ -8,8 +8,23 @@
          the TV's rough location, sent rounded to about 1 km to Open-Meteo. -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Reading the TV's shared Pictures folder (the folder choice in the settings); nothing is written there. -->
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+    <!-- Browsing any folder on the TV or a USB drive (FolderBrowserActivity), granted once over adb or in the TV's
+         Special app access. Only read: nothing in the app writes, renames or deletes files there. -->
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
     <uses-feature android:name="android.hardware.location" android:required="false" />
     <uses-feature android:name="android.hardware.location.network" android:required="false" />
+
+    <!-- "Same as Home's clock": finds a launcher that shares its clock's look (HomeClock). -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.HOME" />
+        </intent>
+    </queries>
 
     <application
         android:allowBackup="false"
@@ -54,6 +69,25 @@
             android:label="@string/settings_title"
             android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
 
+        <!-- Exported for one action only: the cleanyourtv launcher opens it to pick "Your pictures" for Home.
+             The result lends read access to the chosen pictures through ShareProvider (not exported). -->
+        <activity
+            android:name=".FolderBrowserActivity"
+            android:exported="true"
+            android:label="@string/browser_title"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+            <intent-filter>
+                <action android:name="com.gathin.photodream.action.PICK_PICTURES" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
+        <provider
+            android:name=".ShareProvider"
+            android:authorities="com.gathin.photodream.share"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+
         <!-- sync.sh writes the pictures through this: on TCL G10 a file the shell copies into Android/data
              belongs to the shell and the app gets EACCES reading it. WRITE_SECURE_SETTINGS: the adb shell has
              it, ordinary apps don't. -->
@@ -62,5 +96,21 @@
             android:authorities="com.gathin.photodream.files"
             android:exported="true"
             android:permission="android.permission.WRITE_SECURE_SETTINGS" />
+
+        <!-- The options for a launcher's own settings screen (the screensaver settings contract, see
+             OptionsProvider). call() itself refuses callers without WRITE_SECURE_SETTINGS. -->
+        <provider
+            android:name=".OptionsProvider"
+            android:authorities="com.gathin.photodream.screensaver_options"
+            android:exported="true"
+            android:permission="android.permission.WRITE_SECURE_SETTINGS" />
+
+        <!-- Asks once for the location the weather needs, for the launcher's Weather row; shows only Android's question. -->
+        <activity
+            android:name=".AskLocationActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
     </application>
 </manifest>

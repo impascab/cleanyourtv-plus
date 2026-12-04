@@ -13,15 +13,22 @@ final class Media {
     static final String PICTURES = "pictures";
     static final String SECONDS = "seconds.txt";
     static final int DEFAULT_SECONDS = 20;
-    static final int MAX_FILES = 100;
-    static final long IMAGE_MAX = 10L * 1024 * 1024;
+    static final int MAX_FILES = 1000;
+    /** Originals straight from a camera or the web: decoded downsampled, so only absurd files are left out. */
+    static final long IMAGE_MAX = 200L * 1024 * 1024;
     static final long VIDEO_MAX = 1024L * 1024 * 1024;
     /** 4K UHD and a little more; a bigger picture is skipped rather than decoded on a 1 GB TV. */
     static final long MAX_PIXELS = 8_400_000L;
 
-    private static final Pattern IMAGE = Pattern.compile("[A-Za-z0-9_.-]+\\.(jpg|jpeg|png|webp)",
+    /** Any file name (spaces, accents...) with a picture or clip extension; hidden files are left out in image(). */
+    private static final Pattern IMAGE = Pattern.compile(".+\\.(jpg|jpeg|png|webp|heic|heif|bmp|gif)",
             Pattern.CASE_INSENSITIVE);
-    private static final Pattern VIDEO = Pattern.compile("[A-Za-z0-9_.-]+\\.mp4", Pattern.CASE_INSENSITIVE);
+    private static final Pattern VIDEO = Pattern.compile(".+\\.mp4", Pattern.CASE_INSENSITIVE);
+    /** What sync.sh may write into the app's own folder through FilesProvider: plain names only. */
+    private static final Pattern SAFE = Pattern.compile("[A-Za-z0-9_.-]+\\.(jpg|jpeg|png|webp|mp4)",
+            Pattern.CASE_INSENSITIVE);
+    /** The TV's shared Pictures folder, the default source; its subfolders are the folder choices. */
+    static final String SHARED_PICTURES = "/sdcard/Pictures";
 
     private Media() {}
 
@@ -41,7 +48,8 @@ final class Media {
     static String path(List<String> segments) {
         if (segments == null) return null;
         if (segments.size() == 1 && SECONDS.equals(segments.get(0))) return SECONDS;
-        if (segments.size() == 2 && PICTURES.equals(segments.get(0)) && file(segments.get(1))) {
+        if (segments.size() == 2 && PICTURES.equals(segments.get(0)) && segments.get(1) != null
+                && !segments.get(1).startsWith(".") && SAFE.matcher(segments.get(1)).matches()) {
             return PICTURES + "/" + segments.get(1);
         }
         return null;
@@ -52,7 +60,56 @@ final class Media {
         return segments != null && segments.size() == 1 && PICTURES.equals(segments.get(0));
     }
 
-    /** The folder's pictures and clips by name, at most 100; empty and oversized files are left out. */
+    /** How deep "folder + subfolders" goes; enough for any photo tree, short of a runaway walk. */
+    private static final int MAX_DEPTH = 8;
+
+    /**
+     * The pictures the settings chose, in their order: a folder's pictures, a folder with everything below it, or
+     * single pictures, anywhere on the TV or a USB drive. Repeats are dropped; anything missing (a USB drive
+     * that was unplugged) is skipped.
+     */
+    static List<File> sources(android.content.Context context) {
+        return expand(Options.load(context).selection);
+    }
+
+    /** The pictures a selection names, in order, without repeats, at most MAX_FILES. */
+    static List<File> expand(List<Options.Entry> selection) {
+        java.util.LinkedHashSet<File> result = new java.util.LinkedHashSet<>();
+        for (Options.Entry e : selection) {
+            if (result.size() >= MAX_FILES) break;
+            File f = new File(e.path);
+            if (e.kind == Options.Entry.PICTURE) {
+                if (f.isFile() && image(f.getName())) result.add(f);
+            } else if (e.kind == Options.Entry.TREE) {
+                walk(f, 0, result);
+            } else {
+                result.addAll(list(f));
+            }
+        }
+        List<File> files = new ArrayList<>(result);
+        return files.size() > MAX_FILES ? files.subList(0, MAX_FILES) : files;
+    }
+
+    private static void walk(File folder, int depth, java.util.Set<File> into) {
+        if (depth > MAX_DEPTH || into.size() >= MAX_FILES) return;
+        into.addAll(list(folder));
+        for (File sub : folders(folder)) walk(sub, depth + 1, into);
+    }
+
+    /** A folder's visible subfolders by name: hidden ones (.thumbnails) and Android/ (other apps' data) left out. */
+    static List<File> folders(File folder) {
+        List<File> result = new ArrayList<>();
+        File[] entries = folder == null ? null : folder.listFiles();
+        if (entries == null) return result;
+        Arrays.sort(entries, Comparator.comparing(File::getName, String.CASE_INSENSITIVE_ORDER));
+        for (File entry : entries) {
+            String name = entry.getName();
+            if (entry.isDirectory() && !name.startsWith(".") && !"Android".equals(name)) result.add(entry);
+        }
+        return result;
+    }
+
+    /** The folder's pictures and clips by name, at most MAX_FILES; empty and oversized files are left out. */
     static List<File> list(File folder) {
         List<File> result = new ArrayList<>();
         File[] entries = folder == null ? null : folder.listFiles();
@@ -75,6 +132,15 @@ final class Media {
             if (files.get(i).getName().equals(previous)) return files.get((i + 1) % files.size());
         }
         return files.get(0);
+    }
+
+    /** The file before current in name order, wrapping; the last one when current is unknown. */
+    static File previous(List<File> files, String current) {
+        if (files.isEmpty()) return null;
+        for (int i = 0; i < files.size(); i++) {
+            if (files.get(i).getName().equals(current)) return files.get((i - 1 + files.size()) % files.size());
+        }
+        return files.get(files.size() - 1);
     }
 
     /** seconds.txt's number, 5 to 3600; 20 when it is missing or not a number. */
@@ -106,6 +172,8 @@ final class Media {
     static int sampleSize(int width, int height, int screenW, int screenH) {
         int sample = 1;
         while (width / (sample * 2) >= screenW && height / (sample * 2) >= screenH) sample *= 2;
+        // A huge original (a 24 MP camera file) is halved again until it fits the decode limit.
+        while ((long) (width / sample) * (height / sample) > MAX_PIXELS) sample *= 2;
         return sample;
     }
 

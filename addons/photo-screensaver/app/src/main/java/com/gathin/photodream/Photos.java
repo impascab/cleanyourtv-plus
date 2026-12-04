@@ -48,7 +48,7 @@ final class Photos {
     }
 
     /** The EXIF rotation that turns the photo upright: 0, 90, 180 or 270. */
-    private static int rotation(File file) {
+    static int rotation(File file) {
         try {
             int o = new ExifInterface(file.getPath()).getAttributeInt(
                     ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL);

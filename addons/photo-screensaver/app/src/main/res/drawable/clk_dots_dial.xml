@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Dots dial: 12 dots. Drawn for CleanYourTV, CC0. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="160dp" android:height="160dp" android:viewportWidth="100" android:viewportHeight="100">
+    <path android:fillColor="#FFFFFFFF" android:pathData="M47.00,6.00a3,3 0 1,0 6,0a3,3 0 1,0 -6,0zM70.20,11.89a1.8,1.8 0 1,0 3.6,0a1.8,1.8 0 1,0 -3.6,0zM86.31,28.00a1.8,1.8 0 1,0 3.6,0a1.8,1.8 0 1,0 -3.6,0zM91.00,50.00a3,3 0 1,0 6,0a3,3 0 1,0 -6,0zM86.31,72.00a1.8,1.8 0 1,0 3.6,0a1.8,1.8 0 1,0 -3.6,0zM70.20,88.11a1.8,1.8 0 1,0 3.6,0a1.8,1.8 0 1,0 -3.6,0zM47.00,94.00a3,3 0 1,0 6,0a3,3 0 1,0 -6,0zM26.20,88.11a1.8,1.8 0 1,0 3.6,0a1.8,1.8 0 1,0 -3.6,0zM10.09,72.00a1.8,1.8 0 1,0 3.6,0a1.8,1.8 0 1,0 -3.6,0zM3.00,50.00a3,3 0 1,0 6,0a3,3 0 1,0 -6,0zM10.09,28.00a1.8,1.8 0 1,0 3.6,0a1.8,1.8 0 1,0 -3.6,0zM26.20,11.89a1.8,1.8 0 1,0 3.6,0a1.8,1.8 0 1,0 -3.6,0z" />
+</vector>
