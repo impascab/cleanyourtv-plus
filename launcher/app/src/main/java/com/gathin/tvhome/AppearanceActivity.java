@@ -878,20 +878,28 @@ public final class AppearanceActivity extends Activity {
 
     /** When the TV's screensaver starts: screen_off_timeout, in minutes (TvScreensaver). */
     private final class TvMinutes extends Row {
-        final String[] labels = new String[TvScreensaver.MINUTES.length];
+        /** The presets, plus the TV's own minutes when they are none of them (10 set by sync.sh stays 10). */
+        final int[] minutes;
+        final String[] labels;
         Chooser chooser;
         TvMinutes() {
             super("Starts after", "Minutes without a key press, in any app");
-            for (int i = 0; i < labels.length; i++) labels[i] = TvScreensaver.MINUTES[i] + " min";
+            minutes = TvScreensaver.choices(TvScreensaver.minutes(AppearanceActivity.this));
+            labels = new String[minutes.length];
+            for (int i = 0; i < labels.length; i++) labels[i] = minutes[i] + " min";
         }
         int index() {
-            int i = TvScreensaver.nearestIndex(TvScreensaver.timeoutMs(AppearanceActivity.this));
-            return i < 0 ? java.util.Arrays.binarySearch(TvScreensaver.MINUTES, TvScreensaver.DEFAULT_MINUTES) : i;
+            int now = TvScreensaver.minutes(AppearanceActivity.this);
+            for (int i = 0; i < minutes.length; i++) if (minutes[i] == now) return i;
+            int i = TvScreensaver.nearestIndex(TvScreensaver.toMs(now));
+            if (i < 0) i = java.util.Arrays.binarySearch(TvScreensaver.MINUTES, TvScreensaver.DEFAULT_MINUTES);
+            for (int j = 0; j < minutes.length; j++) if (minutes[j] == TvScreensaver.MINUTES[i]) return j;
+            return 0;
         }
         @Override String value() { return labels[index()]; }
         @Override void build(LinearLayout c) {
             chooser = new Chooser(c, label, labels, i -> {
-                if (!TvScreensaver.setMinutes(AppearanceActivity.this, TvScreensaver.MINUTES[i])) notSaved();
+                if (!TvScreensaver.setMinutes(AppearanceActivity.this, minutes[i])) notSaved();
                 reload();
             });
         }
@@ -991,18 +999,23 @@ public final class AppearanceActivity extends Activity {
                 need.why = need.item.why != null ? need.item.why : "Needs " + need.label + " on";
             }
         }
-        for (Object o : out) {
-            if (!(o instanceof LookRow)) continue;
-            LookRow r = (LookRow) o;
-            LookRow need = r.item.needs == null ? null : byKey.get(r.item.needs);
-            if (need == null || r.item.needsIn == null) continue;
-            if (need.parent != null) r.after(need.parent);
-            r.also.addAll(need.also);
-            ScreensaverLook.Item it = r.item;
-            r.needs(new Need(it.needsWhy != null ? it.needsWhy : "Needs " + need.label,
-                    () -> ScreensaverLook.needsMet(need.all, it)));
-        }
+        // Then the "needs_in" rows, each after the row it needs, whatever the list order: Frame width needs Frame,
+        // which needs Three prints off, which needs Show not Clock only.
+        java.util.Set<LookRow> wired = new java.util.HashSet<>();
+        for (Object o : out) if (o instanceof LookRow) wireNeedsIn((LookRow) o, byKey, wired);
         return out.toArray();
+    }
+
+    private void wireNeedsIn(LookRow r, java.util.Map<String, LookRow> byKey, java.util.Set<LookRow> wired) {
+        if (!wired.add(r)) return;
+        LookRow need = r.item.needs == null ? null : byKey.get(r.item.needs);
+        if (need == null || r.item.needsIn == null) return;
+        wireNeedsIn(need, byKey, wired);
+        if (need.parent != null) r.after(need.parent);
+        r.also.addAll(need.also);
+        ScreensaverLook.Item it = r.item;
+        r.needs(new Need(it.needsWhy != null ? it.needsWhy : "Needs " + need.label,
+                () -> ScreensaverLook.needsMet(need.all, it)));
     }
 
     /** Empties a page and fills it again (a sub-page whose lines come from outside, like ScreensaverLook's). */

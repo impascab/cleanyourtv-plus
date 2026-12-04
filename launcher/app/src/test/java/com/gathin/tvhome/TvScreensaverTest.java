@@ -35,6 +35,18 @@ public class TvScreensaverTest {
     }
 
     @Test
+    public void minutesThatArentAPresetStayAsTheyAre() {
+        assertEquals(10, TvScreensaver.exactMinutes(10 * 60000));
+        assertEquals(1, TvScreensaver.exactMinutes(30000));            // half a minute: at least 1
+        assertEquals(-1, TvScreensaver.exactMinutes(TvScreensaver.NEVER_MS));
+        assertArrayEquals(new int[]{5, 10, 15, 30, 60, 120}, TvScreensaver.choices(10));
+        assertArrayEquals(new int[]{5, 15, 30, 60, 120, 240}, TvScreensaver.choices(240));
+        assertArrayEquals(new int[]{1, 5, 15, 30, 60, 120}, TvScreensaver.choices(1));
+        assertArrayEquals(TvScreensaver.MINUTES, TvScreensaver.choices(15));
+        assertArrayEquals(TvScreensaver.MINUTES, TvScreensaver.choices(-1));
+    }
+
+    @Test
     public void theDefaultIsOneOfTheChoices() {
         assertTrue(java.util.Arrays.binarySearch(TvScreensaver.MINUTES, TvScreensaver.DEFAULT_MINUTES) >= 0);
     }

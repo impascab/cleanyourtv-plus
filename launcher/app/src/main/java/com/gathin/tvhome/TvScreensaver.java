@@ -55,6 +55,33 @@ final class TvScreensaver {
         return best;
     }
 
+    /** A timeout in whole minutes (at least 1), or -1 for never or unknown. */
+    static int exactMinutes(long ms) {
+        if (ms <= 0 || ms >= NEVER_MS) return -1;
+        return (int) Math.max(1, Math.round(ms / 60000.0));
+    }
+
+    /**
+     * "Starts after"'s choices: MINUTES, plus the minutes in use when they aren't one of them (sync.sh's
+     * IDLE_MINUTES takes 1 to 1440), so the row shows what the TV really does.
+     */
+    static int[] choices(int current) {
+        if (current < 1 || current > 1440) return MINUTES.clone();
+        for (int m : MINUTES) if (m == current) return MINUTES.clone();
+        int[] out = new int[MINUTES.length + 1];
+        int j = 0;
+        boolean placed = false;
+        for (int m : MINUTES) {
+            if (!placed && current < m) {
+                out[j++] = current;
+                placed = true;
+            }
+            out[j++] = m;
+        }
+        if (!placed) out[j] = current;
+        return out;
+    }
+
     static int toMs(int minutes) {
         return minutes * 60000;
     }
@@ -74,10 +101,9 @@ final class TvScreensaver {
         }
     }
 
-    /** Minutes before the screensaver starts; -1 when it is set to never or unknown. */
+    /** Minutes before the screensaver starts, exactly as set; -1 when it is set to never or unknown. */
     static int minutes(Context ctx) {
-        int i = nearestIndex(timeoutMs(ctx));
-        return i < 0 ? -1 : MINUTES[i];
+        return exactMinutes(timeoutMs(ctx));
     }
 
     static boolean setMinutes(Context ctx, int minutes) {
