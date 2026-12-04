@@ -46,7 +46,9 @@ final class OptionList {
         rows.add(open(slideshow, "preview", c.getString(R.string.preview), null,
                 new Intent(c, SlideshowActivity.class), c.getString(R.string.options_show)));
         // Three prints first: most picture options below are for the full-screen show only.
-        rows.add(pictures(toggle(slideshow, Options.PRINTS, c.getString(R.string.option_prints), p, null)));
+        OptionRows.Row printsRow = pictures(toggle(slideshow, Options.PRINTS, c.getString(R.string.option_prints), p, null));
+        printsRow.why = "Needs Three prints on";   // Sky's note
+        rows.add(printsRow);
         String[] scaleLabels = new String[Options.SCALES.length];
         for (int i = 0; i < scaleLabels.length; i++) scaleLabels[i] = c.getString(Options.label(Options.SCALES[i]));
         rows.add(fullScreen(choice(slideshow, OptionRows.SCALE, c.getString(R.string.row_picture_size), null, scaleLabels,
@@ -65,22 +67,24 @@ final class OptionList {
         rows.add(fullScreen(choice(slideshow, Choices.TRANSITION, c.getString(R.string.row_transition), null, p)));
         rows.add(needsIn(choice(slideshow, Choices.TRANSITION_LENGTH, c.getString(R.string.row_transition_length), null, p),
                 Choices.TRANSITION.key, "Not used with Cut", "crossfade", "slide"));
-        rows.add(fullScreen(toggle(slideshow, Options.ANIMATION, c.getString(R.string.option_animation), p, null)));
+        // The zoom and drift needs a picture that fills the screen: Fit and Stretch show it still.
+        rows.add(needsIn(toggle(slideshow, Options.ANIMATION, c.getString(R.string.option_animation), p, null),
+                OptionRows.SCALE, "Not used with Picture size: Fit or Stretch", "fill", "zoom125", "zoom150"));
 
         String pics = c.getString(R.string.section_pictures);
-        rows.add(open(pics, "pictures", c.getString(R.string.row_pictures), Options.summary(c, o.selection),
-                new Intent(c, FolderBrowserActivity.class), c.getString(R.string.options_choose)));
+        rows.add(pictures(open(pics, "pictures", c.getString(R.string.row_pictures), Options.summary(c, o.selection),
+                new Intent(c, FolderBrowserActivity.class), c.getString(R.string.options_choose))));
         if (!Environment.isExternalStorageManager()) {
-            rows.add(open(pics, "all_files", c.getString(R.string.row_all_files), c.getString(R.string.value_off),
+            rows.add(pictures(open(pics, "all_files", c.getString(R.string.row_all_files), c.getString(R.string.value_off),
                     new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                            Uri.parse("package:" + c.getPackageName())), c.getString(R.string.options_open)));
+                            Uri.parse("package:" + c.getPackageName())), c.getString(R.string.options_open))));
         }
 
         String look = c.getString(R.string.section_look);
         Choices.Choice frames = Choices.frame(c);
         rows.add(fullScreen(choice(look, frames, c.getString(R.string.row_frame), null, p)));
         rows.add(needsIn(choice(look, Choices.FRAME_WIDTH, c.getString(R.string.row_frame_width), null, p), frames.key,
-                "Needs a frame", java.util.Arrays.copyOfRange(frames.values, 1, frames.values.length)));
+                "Needs Frame: not None", java.util.Arrays.copyOfRange(frames.values, 1, frames.values.length)));
         rows.add(fullScreen(choice(look, Choices.MAT, c.getString(R.string.row_mat), null, p)));
         rows.add(fullScreen(choice(look, Choices.VIGNETTE, c.getString(R.string.row_vignette), null, p)));
 
@@ -232,7 +236,7 @@ final class OptionList {
 
     /** A row of the clock's look: greyed out while it follows Home's clock, else it needs the clock on. */
     private static OptionRows.Row look(OptionRows.Row r, boolean home) {
-        return home ? needsIn(r, ClockOptions.SAME_HOME.key, "Follows Home's clock", "off")
+        return home ? needsIn(r, ClockOptions.SAME_HOME.key, "Not used with Same as Home's clock", "off")
                 : needs(r, ClockOptions.SHOW.key);
     }
 }
