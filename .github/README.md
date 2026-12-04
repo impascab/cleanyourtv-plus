@@ -1,6 +1,6 @@
 # cleanyourtv-plus
 
-An unofficial, extended build of the [cleanyourtv](https://github.com/Gathin23/cleanyourtv) launcher for Android TV and Google TV. It keeps everything the official launcher does and adds new looks, an analog clock, a focus glow, motion effects, more wallpaper options and a new Appearance settings screen where all of it can be changed with the remote.
+An unofficial, extended build of the [cleanyourtv](https://github.com/Gathin23/cleanyourtv) launcher for Android TV and Google TV. It keeps everything the official launcher does and adds new looks, an analog clock, a focus glow, motion effects, more wallpaper options, a screensaver you can set up with the remote, with its own clock, and a new Appearance settings screen where all of it can be changed.
 
 This is a personal fork. It is not made, reviewed or supported by the cleanyourtv project. For the official launcher, the debloat guide and the prompt, go to [cleanyourtv](https://github.com/Gathin23/cleanyourtv).
 
@@ -26,6 +26,22 @@ This is a personal fork. It is not made, reviewed or supported by the cleanyourt
 - Change the rotation time, dimming and a vignette on the TV, without pushing a theme
 - Your own pictures as wallpaper (picked with the Photos add-on), with captions from their file names
 - Photos that follow the time of day, and theme packs to switch between themes pushed to the TV
+
+**Screensaver** (with the Photos add-on in this repository, a separate small app)
+
+| | The official launcher and Photos add-on | cleanyourtv-plus |
+|---|---|---|
+| Setting it up | From a computer: Google TV hides the settings of any screensaver but its own | Settings → Screensaver, with the remote: which screensaver runs, when it starts (5, 15, 30, 60 or 120 minutes), a "Try it now", and all of Photos' options as a page of the launcher's own settings |
+| Which screensaver | Photos, and Home's own clock screensaver as a second choice | One list: Photos, with the clock as one of its options |
+| Clock | A line with the time and date along the bottom, always or briefly with each picture | Its own card: over the pictures, briefly with each, or **Clock only**, the clock alone on black |
+| Clock look | One style | Digital or analog with the header clock's six faces, 12 fonts, size, weight, seconds, 12/24 hours, clock, accent and face colours, background and glow, or simply **Same as Home's clock** |
+| Clock movement | Moves a few pixels each minute | Still, Small shift, **Drift** (straight lines that bounce off the edges, like the old DVD logo), **Hop** (fades out and back in elsewhere every 1, 5 or 15 minutes) or **Float** (a slow curving path), with a speed; placement for a clock that stays put |
+| Your pictures | A folder sent from a computer with `sync.sh` | Also chosen on the TV: browse the TV and USB drives and tick folders or single pictures |
+| Slideshow | Filename order, crossfade, zoom and drift | Also shuffle, picture size (fit, fill, zoom, stretch), and crossfade, slide or cut with a choice of length |
+| Look | None | Six picture frames (gilded, gold, dark and light wood, black, ivory) in three widths, a mat and a vignette |
+| Night | None | The screen dims between two times you choose |
+
+Options that don't apply grey out with the reason, in the launcher and in Photos' own settings screen alike: Placement only counts with Still or Small shift, and the picture options with Clock only.
 
 **Settings**
 - A new Appearance screen with a sidebar of 12 pages, sections that fold, sub-pages for details, settings greyed out with the reason when they don't apply, and it remembers where you were
@@ -59,9 +75,16 @@ The script is cleanyourtv's own: it checks the TV's Android version before build
 
 Then open Home and press Settings (the gear) to reach the Appearance screen.
 
+**The Photos screensaver** is its own app. Build and install it the same way, then pick it in Settings → Screensaver:
+
+```bash
+addons/photo-screensaver/build-and-install.sh
+```
+
 ## Privacy and security
 
 - **No internet access.** Like the official launcher, it has no `INTERNET` permission, no analytics and no network features. Nothing leaves the TV.
+- **The Photos screensaver** only goes online for its weather, which is off until you turn it on, as in the official add-on. It reads your pictures and never changes or deletes them. It answers the launcher only: its options can be read and changed by an app holding `WRITE_SECURE_SETTINGS`, which ordinary apps can't get. The launcher shares one thing with it, its clock's look, read only.
 - **Same permissions as the official launcher**, nothing added. The two optional remote helpers (accessibility services) are the official launcher's: they only answer the remote's Home, Input and app buttons, and are off unless you turn them on.
 - **No prebuilt APKs.** You build it yourself from the code you can read here, the same way cleanyourtv works, so nobody has to trust a file built somewhere else.
 - Found a security problem? Please report it privately through GitHub's *Report a vulnerability* on this repository, not in a public issue.
@@ -69,7 +92,7 @@ Then open Home and press Settings (the gear) to reach the Appearance screen.
 ## Differences from the official launcher's rules
 
 The official launcher stays small on purpose. This fork doesn't follow some of its rules, which is why it lives here:
-- The APK is about 1.9 MB, mostly the clock fonts; the official limit is 576 KB.
+- The app you build is about 1.9 MB, mostly the clock fonts; the official limit is 576 KB.
 - Some defaults differ (for example, Open on start is offered by default).
 - The new settings are in English only.
 - The frosted dock uses a light CPU blur, off by default.
@@ -88,6 +111,7 @@ This launcher grows with the people who use it. You're very welcome to:
 - Fonts: SIL Open Font License; licence files in `launcher/font-licences/` and `launcher/INTER-LICENSE-OFL.txt`. The untouched originals are in `launcher/fonts-original/`, with `trim.py`, which removes hinting and unused font axes and checks that no letter's shape changes.
 - Clock dials: AOSP (Apache-2.0) or CC0; see `launcher/CLOCK-NOTICE.txt`.
 - Wood texture: CC0; see `launcher/TEXTURE-NOTICE.txt`.
+- Picture frames in the Photos screensaver: photographs of Rijksmuseum frames, CC0; see `addons/photo-screensaver/app/src/main/assets/frames/CREDITS.txt`. The prints, the sky and the date on a picture come from Photo Prints by [@shivamsingh262](https://github.com/shivamsingh262).
 - The code in this fork was written with Claude (Claude Code) and tested on the TV above.
 
 Questions and bugs about this fork go to this repository's issues, not to cleanyourtv's.
