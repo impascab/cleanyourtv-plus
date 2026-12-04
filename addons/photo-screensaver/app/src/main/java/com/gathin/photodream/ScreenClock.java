@@ -59,8 +59,10 @@ final class ScreenClock {
         holder.addView(content, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT));
 
-        int size = ClockOptions.SIZE.index(p);
-        int color = ClockOptions.color(ClockOptions.hex(p, ClockOptions.COLOR));
+        // With the clock off the weather line has its own look, white and medium, as it always had: the clock's
+        // size and colour are greyed then, and a greyed option changes nothing.
+        int size = clockOn ? ClockOptions.SIZE.index(p) : 1;
+        int color = clockOn ? ClockOptions.color(ClockOptions.hex(p, ClockOptions.COLOR)) : 0xFFFFFFFF;
         int accent = ClockOptions.color(ClockOptions.hex(p, ClockOptions.ACCENT));
         String bg = ClockOptions.BACKGROUND.get(p);
         boolean analog = clockOn && Build.VERSION.SDK_INT >= 31 && ClockOptions.ANALOG.equals(ClockOptions.TYPE.get(p));

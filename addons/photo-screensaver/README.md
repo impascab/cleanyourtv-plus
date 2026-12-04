@@ -36,7 +36,8 @@ right) counts only when the clock keeps its spot, with Still and Small shift. Th
 cleanyourtv-plus header clock: digital or analog (six faces, Android 12 and up), size, seconds, 12 or 24 hours, the date,
 and under **Clock look** the font (12, as in the launcher), weight, clock, accent and face colours, background (soft
 shadow, frosted pill, a disc behind the dial) and glow. With a frame or mat the clock stays inside the opening. The old
-"Time and date" switches carry over to Show once.
+"Time and date" switches carry over to Show once. With the clock off, the weather keeps its own look, white, at the
+bottom right.
 
 **Same as Home's clock** shows only with a launcher that shares its clock's look (cleanyourtv-plus answers on
 `content://<its package>.clock_look`, method `get`). On, the clock takes the type, analog face, font, weight,
