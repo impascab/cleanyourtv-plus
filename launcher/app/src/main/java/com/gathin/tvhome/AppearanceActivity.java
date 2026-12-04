@@ -285,11 +285,39 @@ public final class AppearanceActivity extends Activity {
     private final class ToggleChoice extends Row {
         final String memo;
         final Store store;
-        final String[] labels;
-        final Object[] values;
+        String[] labels;
+        Object[] values;
         final int defaultOn;
         Chooser chooser;
         ToggleView toggle;
+
+        /**
+         * A number the theme set that isn't one of the choices (a dim of 30) is listed as its own choice, with
+         * this suffix, instead of showing the nearest one. Call before the line is built.
+         */
+        ToggleChoice keepOddValue(String suffix) {
+            Object v = store.get();
+            if (!(v instanceof Number) || ((Number) v).intValue() <= 0) return this;
+            int odd = ((Number) v).intValue();
+            int[] nums = new int[values.length - 1];
+            for (int i = 1; i < values.length; i++) {
+                if (!(values[i] instanceof Number)) return this;
+                nums[i - 1] = ((Number) values[i]).intValue();
+            }
+            int[] grown = withOdd(nums, odd);
+            if (grown.length == nums.length) return this;
+            Object[] v2 = new Object[grown.length + 1];
+            String[] l2 = new String[grown.length + 1];
+            v2[0] = values[0];
+            l2[0] = labels[0];
+            for (int i = 0; i < grown.length; i++) {
+                v2[i + 1] = grown[i];
+                l2[i + 1] = grown[i] == odd ? odd + suffix : labels[java.util.Arrays.asList(values).indexOf(grown[i])];
+            }
+            values = v2;
+            labels = l2;
+            return this;
+        }
 
         ToggleChoice(String label, String sub, String memo, Store store, String[] labels, Object[] values, int defaultOn) {
             super(label, sub);
@@ -516,8 +544,8 @@ public final class AppearanceActivity extends Activity {
     /** An int that Launcher settings keeps as its own choice (columns, rows, dock opacity, dim...). */
     private final class PrefCycle extends Row {
         final String pref;
-        final String[] labels;
-        final int[] values;
+        String[] labels;
+        int[] values;
         final java.util.function.IntSupplier current;
         TextView value;
         PrefCycle(String label, String sub, String pref, String[] labels, int[] values, java.util.function.IntSupplier current) {
@@ -530,6 +558,21 @@ public final class AppearanceActivity extends Activity {
         int index() {
             return Choices.nearestIndex(values, current.getAsInt(), 0);
         }
+        /** The value in use, when it isn't one of the choices (a dock opacity of 80), listed as its own. */
+        PrefCycle keepOddValue(String suffix) {
+            int odd = current.getAsInt();
+            int[] grown = withOdd(values, odd);
+            if (grown.length == values.length) return this;
+            String[] l2 = new String[grown.length];
+            for (int i = 0; i < grown.length; i++) {
+                int j = -1;
+                for (int k = 0; k < values.length; k++) if (values[k] == grown[i]) j = k;
+                l2[i] = j >= 0 ? labels[j] : grown[i] + suffix;
+            }
+            values = grown;
+            labels = l2;
+            return this;
+        }
         @Override String value() { return labels[Math.max(0, Math.min(labels.length - 1, index()))]; }
         Chooser chooser;
         @Override void build(LinearLayout c) {
@@ -540,6 +583,30 @@ public final class AppearanceActivity extends Activity {
             });
         }
         @Override void refresh() { chooser.show(index(), true); }
+    }
+
+    /** Sets a line's live note (shown under its name while it is usable) and returns the line. */
+    private static <R extends Row> R live(R r, java.util.function.Supplier<String> note) {
+        r.liveSub = note;
+        return r;
+    }
+
+    /** Sorted choices plus odd (when above 0 and not one of them already); the same array otherwise. */
+    static int[] withOdd(int[] sorted, int odd) {
+        if (odd <= 0) return sorted;
+        for (int v : sorted) if (v == odd) return sorted;
+        int[] out = new int[sorted.length + 1];
+        int j = 0;
+        boolean placed = false;
+        for (int v : sorted) {
+            if (!placed && odd < v) {
+                out[j++] = odd;
+                placed = true;
+            }
+            out[j++] = v;
+        }
+        if (!placed) out[j] = odd;
+        return out;
     }
 
     /** A boolean that Launcher settings keeps as its own choice (animations, advanced effects). */
@@ -1981,14 +2048,18 @@ public final class AppearanceActivity extends Activity {
                                     String st = HeaderStyle.ANALOG_STYLES[analogStyle.index()];
                                     return !"glass".equals(st) && !"neon".equals(st);
                                 })),
-                        new ToggleChoice("Clock background", "Behind the clock and date", "clock_bg", themeKeyOr("clock_bg", "none"),
+                        live(new ToggleChoice("Clock background", "Behind the clock and date", "clock_bg", themeKeyOr("clock_bg", "none"),
                                 new String[]{"None", "Soft shadow", "Frosted pill", "Disc (analog)"}, new Object[]{"none", "shadow", "pill", "disc"}, 1)
                                 // A top bar style puts its own backdrop where the shadow or pill goes; the analog disc and
                                 // a date moved under the clock still show.
                                 .needs(new Need("Not used with a Top bar style (Dock)",
                                         () -> standardTopBar.getAsBoolean() || type.on()
                                                 || bool("date_below_clock", false))),
-                        clockGlow));
+                                // an analog clock keeps the line for its Disc, the one background a top bar leaves
+                                () -> !standardTopBar.getAsBoolean() && type.on() && !bool("date_below_clock", false)
+                                        ? "Under a Top bar style only Disc shows (Dock)" : null),
+                        live(clockGlow, () -> neon.getAsBoolean()
+                                ? "Neon always glows: Off and Accent colour look the same" : null)));
 
         // 5. Date & greeting
         section("Date & greeting", SectionIcon.DATE,
@@ -2023,7 +2094,7 @@ public final class AppearanceActivity extends Activity {
                 new Toggle("Blurred wallpaper", "The picture blurred behind the dock (costly on this TV)", Effects.FROST_DOCK, false, true).after(band)
                         .needs(standardDock).needs(picture),
                 new PrefCycle("Opacity", "How solid the dock band is", Config.DOCK_OPACITY_KEY, new String[]{"30%", "50%", "70%", "100%"},
-                        new int[]{30, 50, 70, 100}, () -> config.dockOpacity).after(band).needs(standardDock).needs(notCinematic),
+                        new int[]{30, 50, 70, 100}, () -> config.dockOpacity).keepOddValue("%").after(band).needs(standardDock).needs(notCinematic),
                 new Toggle("Even padding", "Same space around every dock app", "dock_even_padding", false, false).after(band).needs(standardDock),
                 "Label",
                 dockTitle,
@@ -2067,7 +2138,7 @@ public final class AppearanceActivity extends Activity {
                 "Picture",
                 new Action("Picture", "Theme · Your pictures · One photo · None", "Choose", () -> openAction("wallpaper")),
                 new ToggleChoice("Dim", "Darken the picture", "dim", prefInt(Config.WALLPAPER_DIM_CHOICE_KEY, () -> config.wallpaperDim),
-                        new String[]{"Off", "20%", "40%"}, new Object[]{0, 20, 40}, 1).needs(picture),
+                        new String[]{"Off", "20%", "40%"}, new Object[]{0, 20, 40}, 1).keepOddValue("%").needs(picture),
                 new ToggleChoice("Vignette", "Darker edges", "vignette", prefInt(Config.WALLPAPER_VIGNETTE_KEY, () -> config.wallpaperVignette),
                         new String[]{"Off", "Light", "Medium", "Strong"}, new Object[]{0, 35, 55, 75}, 2),
                 new Toggle("True colour", "Smoother dark gradients (2 GB TVs)", "wallpaper_true_color", false, false).needs(picture),
@@ -2081,7 +2152,7 @@ public final class AppearanceActivity extends Activity {
                 new Opener("Slideshow options", "Change every, order, time of day",
                         new PrefCycle("Change every", "How long each photo stays", Config.WALLPAPER_ROTATION_CHOICE_KEY,
                                 new String[]{"5 min", "15 min", "30 min", "60 min"}, new int[]{5, 15, 30, 60},
-                                () -> config.wallpaperRotationMinutes).after(slideshow),
+                                () -> config.wallpaperRotationMinutes).keepOddValue(" min").after(slideshow),
                         new Cycle("Order", "Photo order", "wallpaper_order", new String[]{"In order", "Shuffle"},
                                 new Object[]{WallpaperRotation.ORDER_SEQUENTIAL, WallpaperRotation.ORDER_SHUFFLE}, 1).after(slideshow),
                         moods.needs(picture).needs(new Need("Needs Slideshow on, or Picture: Your pictures",
